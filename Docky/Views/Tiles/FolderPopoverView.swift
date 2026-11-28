@@ -25,6 +25,8 @@ struct FolderPopoverView: View {
     /// The highlight shows once the pointer or keyboard has moved it, like
     /// the Dock (nothing is highlighted when the grid opens).
     @State private var showsSelection = false
+    @State private var typeBuffer = ""
+    @State private var typeBufferAt: TimeInterval = 0
     @State private var watchedEntryURL: URL?
     @State private var springLoadingItemID: String?
     @State private var springLoadTask: Task<Void, Never>?
@@ -515,7 +517,30 @@ struct FolderPopoverView: View {
         case 49:                                 // Space
             if !event.isARepeat { toggleQuickLook() }
         default:
-            return false
+            return typeSelect(event)
+        }
+        return true
+    }
+
+    /// Type the start of a name to jump to it, like Finder and the List stack.
+    private func typeSelect(_ event: NSEvent) -> Bool {
+        guard let characters = event.charactersIgnoringModifiers, !characters.isEmpty,
+              characters.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) else { return false }
+        let now = ProcessInfo.processInfo.systemUptime
+        if now - typeBufferAt > 1 { typeBuffer = "" }
+        typeBufferAt = now
+        typeBuffer += characters
+
+        let items = popoverItems
+        let titles = items.map { item -> String in
+            switch item {
+            case .url(let url): displayName(for: url)
+            case .action(let action): action.title
+            }
+        }
+        if let index = FolderListLayout.typeSelectIndex(titles: titles, query: typeBuffer) {
+            selectedItemID = items[index].id
+            showsSelection = true
         }
         return true
     }

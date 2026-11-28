@@ -409,15 +409,18 @@ final class FolderListStackController: NSObject, ObservableObject {
             let snapshot = await FolderAccessService.shared.refreshedSnapshot(of: url)
             guard !Task.isCancelled, let self,
                   let index = self.columns.firstIndex(where: { $0.id == columnID }) else { return }
-            var updated = self.columns[index]
-            if updated.state == .loaded, case .loaded = snapshot,
-               FolderAccessService.shared.sortedItems(in: snapshot, sortMode: self.tile?.sortMode ?? .dateAdded).map(Row.item)
-                == updated.rows.filter({ $0 != .openInFinder }) {
+            let current = self.columns[index]
+            var updated = current
+            let previouslyHighlighted = updated.highlighted.map { updated.rows[$0] }
+            self.apply(snapshot: snapshot, to: &updated)
+            // Nothing visible changed: skip the re-render. Titles and folders
+            // count too (same path, new name, or a file that became a folder).
+            if current.state == .loaded, updated.state == .loaded,
+               updated.rows == current.rows, updated.titles == current.titles,
+               updated.folders == current.folders {
                 self.highlightFirstOnLoad.remove(columnID)
                 return
             }
-            let previouslyHighlighted = updated.highlighted.map { updated.rows[$0] }
-            self.apply(snapshot: snapshot, to: &updated)
             if let previouslyHighlighted {
                 updated.highlighted = updated.rows.firstIndex(of: previouslyHighlighted)
             }
