@@ -108,6 +108,16 @@ enum FolderListLayout {
 
     /// Index of the first title starting with `query` (case- and
     /// diacritic-insensitive), or nil.
+    /// Arrow-key move in a row-major grid. Left/right step through items
+    /// (wrapping across rows); up/down move a whole row and stay put when
+    /// there's no item there.
+    static func gridIndex(from index: Int, count: Int, columns: Int, dx: Int, dy: Int) -> Int {
+        guard count > 0 else { return 0 }
+        let target = index + dx + dy * max(columns, 1)
+        if dy != 0 { return (0..<count).contains(target) ? target : index }
+        return min(max(target, 0), count - 1)
+    }
+
     static func typeSelectIndex(titles: [String], query: String) -> Int? {
         guard !query.isEmpty else { return nil }
         let options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive, .anchored]

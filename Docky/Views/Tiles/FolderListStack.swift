@@ -252,7 +252,7 @@ final class FolderListStackController: NSObject, ObservableObject {
         return panel
     }
 
-    private static func side(for edge: NSRectEdge) -> FolderListLayout.Side {
+    static func side(for edge: NSRectEdge) -> FolderListLayout.Side {
         switch edge {
         case .minY: .below
         case .maxX: .right

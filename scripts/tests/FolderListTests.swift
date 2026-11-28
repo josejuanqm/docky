@@ -121,6 +121,15 @@ struct FolderListTests {
         check(!FolderItemInfo.isSameVolume(folder, temp.appendingPathComponent("missing")), "unknown volume counts as different (copy)")
         try? FileManager.default.removeItem(at: temp)
 
+        // Grid arrow keys: 10 items, 4 per row (rows: 0-3, 4-7, 8-9).
+        check(FolderListLayout.gridIndex(from: 0, count: 10, columns: 4, dx: -1, dy: 0) == 0, "grid: left at start stays")
+        check(FolderListLayout.gridIndex(from: 3, count: 10, columns: 4, dx: 1, dy: 0) == 4, "grid: right wraps to next row")
+        check(FolderListLayout.gridIndex(from: 9, count: 10, columns: 4, dx: 1, dy: 0) == 9, "grid: right at end stays")
+        check(FolderListLayout.gridIndex(from: 1, count: 10, columns: 4, dx: 0, dy: 1) == 5, "grid: down one row")
+        check(FolderListLayout.gridIndex(from: 6, count: 10, columns: 4, dx: 0, dy: 1) == 6, "grid: down into empty cell stays")
+        check(FolderListLayout.gridIndex(from: 2, count: 10, columns: 4, dx: 0, dy: -1) == 2, "grid: up from first row stays")
+        check(FolderListLayout.gridIndex(from: 9, count: 10, columns: 4, dx: 0, dy: -1) == 5, "grid: up one row")
+
         if failures == 0 {
             print("All folder list tests passed.")
             exit(0)

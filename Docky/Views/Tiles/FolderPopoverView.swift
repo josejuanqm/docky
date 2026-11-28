@@ -12,6 +12,9 @@ struct FolderPopoverView: View {
     let tile: FolderTile
     let initialSnapshot: FolderContentsSnapshot
     @Binding var isPresented: Bool
+    /// Token for FolderQuickLookController, so only this grid's presenter
+    /// closes the preview it opened.
+    private weak var quickLookOwner: AnyObject?
     let onPopoverSizeChange: (CGSize) -> Void
 
     @ObservedObject private var permissions = PermissionsService.shared
@@ -19,6 +22,9 @@ struct FolderPopoverView: View {
     @State private var currentEntry: FolderPopoverEntry
     @State private var backHistory: [FolderPopoverEntry]
     @State private var selectedItemID: String?
+    /// The highlight shows once the pointer or keyboard has moved it, like
+    /// the Dock (nothing is highlighted when the grid opens).
+    @State private var showsSelection = false
     @State private var watchedEntryURL: URL?
     @State private var springLoadingItemID: String?
     @State private var springLoadTask: Task<Void, Never>?
@@ -38,11 +44,13 @@ struct FolderPopoverView: View {
         tile: FolderTile,
         initialSnapshot: FolderContentsSnapshot,
         isPresented: Binding<Bool>,
+        quickLookOwner: AnyObject? = nil,
         onPopoverSizeChange: @escaping (CGSize) -> Void = { _ in }
     ) {
         self.tile = tile
         self.initialSnapshot = initialSnapshot
         _isPresented = isPresented
+        self.quickLookOwner = quickLookOwner
         self.onPopoverSizeChange = onPopoverSizeChange
         let rootEntry = FolderPopoverEntry(
             url: tile.url,
@@ -83,6 +91,10 @@ struct FolderPopoverView: View {
             .onChange(of: popoverSize) { _ in
                 reportPopoverSize()
             }
+            .onChange(of: selectedItemID) { _ in
+                guard let quickLookOwner, let selectedItemURL else { return }
+                FolderQuickLookController.shared.retarget(selectedItemURL, owner: quickLookOwner)
+            }
     }
 
     @ViewBuilder
@@ -100,6 +112,7 @@ struct FolderPopoverView: View {
         }
         .frame(width: popoverWidth, height: popoverHeight)
         .background(.ultraThickMaterial)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .onDrop(of: [UTType.fileURL.identifier], isTargeted: nil) { providers in
             moveDroppedFiles(providers: providers, into: currentEntry.url)
             return true
@@ -125,20 +138,32 @@ struct FolderPopoverView: View {
     }
 
     private var gridContentsView: some View {
-        ScrollView(showsIndicators: false) {
-            LazyVGrid(columns: gridColumns, spacing: gridItemSpacing) {
-                ForEach(popoverItems) { item in
-                    cardButton(for: item) {
-                        switch item {
-                        case .url(let itemURL):
-                            FolderPopoverItemView(url: itemURL)
-                        case .action(let action):
-                            FolderPopoverActionItemView(action: action)
+        ScrollViewReader { proxy in
+            ScrollView(showsIndicators: false) {
+                LazyVGrid(columns: gridColumns, spacing: gridItemSpacing) {
+                    ForEach(popoverItems) { item in
+                        cardButton(for: item) {
+                            switch item {
+                            case .url(let itemURL):
+                                FolderPopoverItemView(url: itemURL)
+                            case .action(let action):
+                                FolderPopoverActionItemView(action: action)
+                            }
                         }
+                        .background(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(Color.primary.opacity(0.12))
+                                .opacity(showsSelection && selectedItemID == item.id ? 1 : 0)
+                        )
+                        .id(item.id)
                     }
                 }
+                .padding(contentPadding)
             }
-            .padding(contentPadding)
+            .onChange(of: selectedItemID) { id in
+                guard let id else { return }
+                proxy.scrollTo(id)
+            }
         }
     }
 
@@ -160,6 +185,7 @@ struct FolderPopoverView: View {
             .onHover { isHovering in
                 guard isHovering else { return }
                 selectedItemID = item.id
+                showsSelection = true
             }
             .background {
                 ContextActionMenuPresenter { _ in
@@ -188,6 +214,7 @@ struct FolderPopoverView: View {
             .onHover { isHovering in
                 guard isHovering else { return }
                 selectedItemID = item.id
+                showsSelection = true
             }
         }
     }
@@ -464,14 +491,65 @@ struct FolderPopoverView: View {
         })?.id ?? popoverItems.first?.id
     }
 
+    /// Dock-style grid keys: arrows move, Space toggles Quick Look, Return
+    /// opens, Esc goes back a folder or closes.
     private func handleKeyDown(_ event: NSEvent) -> Bool {
         guard event.type == .keyDown else { return false }
-        guard event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty else { return false }
-        guard event.charactersIgnoringModifiers == " " else { return false }
-        guard let itemURL = selectedItemURL else { return false }
+        // Arrow keys carry .function/.numericPad, so only reject real modifiers.
+        guard event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty else { return false }
 
-        FolderQuickLookController.shared.preview(itemURL)
+        switch event.keyCode {
+        case 123: moveSelection(dx: -1, dy: 0)   // ←
+        case 124: moveSelection(dx: 1, dy: 0)    // →
+        case 125: moveSelection(dx: 0, dy: 1)    // ↓
+        case 126: moveSelection(dx: 0, dy: -1)   // ↑
+        case 36, 76:                             // Return, Enter
+            activateSelection()
+        case 53:                                 // Esc
+            if backHistory.isEmpty {
+                isPresented = false
+            } else {
+                navigateBack()
+            }
+        case 49:                                 // Space
+            if !event.isARepeat { toggleQuickLook() }
+        default:
+            return false
+        }
         return true
+    }
+
+    private func moveSelection(dx: Int, dy: Int) {
+        let ids = popoverItems.map(\.id)
+        guard !ids.isEmpty else { return }
+        guard showsSelection, let current = ids.firstIndex(where: { $0 == selectedItemID }) else {
+            showsSelection = true
+            selectDefaultItemIfNeeded()
+            return
+        }
+        let next = FolderListLayout.gridIndex(
+            from: current, count: ids.count, columns: gridColumnCount, dx: dx, dy: dy
+        )
+        selectedItemID = ids[next]
+    }
+
+    private func activateSelection() {
+        guard let selectedItemID,
+              let item = popoverItems.first(where: { $0.id == selectedItemID }) else { return }
+        switch item {
+        case .url(let url): handleSelection(of: url)
+        case .action(let action): action.handler()
+        }
+    }
+
+    private func toggleQuickLook() {
+        guard let quickLookOwner else { return }
+        let quickLook = FolderQuickLookController.shared
+        if quickLook.isShowing(for: quickLookOwner) {
+            quickLook.close(owner: quickLookOwner)
+        } else if let selectedItemURL {
+            quickLook.show(selectedItemURL, owner: quickLookOwner)
+        }
     }
 
     private var selectedItemURL: URL? {
@@ -730,17 +808,6 @@ final class FolderQuickLookController: NSObject, QLPreviewPanelDataSource, QLPre
         if QLPreviewPanel.sharedPreviewPanelExists(), QLPreviewPanel.shared()?.isVisible == true {
             QLPreviewPanel.shared()?.orderOut(nil)
         }
-    }
-
-    func preview(_ url: URL) {
-        owner = nil
-        previewURL = url
-
-        guard let panel = QLPreviewPanel.shared() else { return }
-        panel.dataSource = self
-        panel.delegate = self
-        panel.reloadData()
-        panel.makeKeyAndOrderFront(nil)
     }
 
     func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int {

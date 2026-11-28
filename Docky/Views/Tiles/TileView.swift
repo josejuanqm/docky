@@ -2562,9 +2562,13 @@ private struct FolderPopoverPresenter: NSViewRepresentable {
         coordinator.close()
     }
 
-    final class Coordinator: NSObject, NSPopoverDelegate {
-        private let popover = NSPopover()
-        private let hostingController = NSHostingController(
+    /// Hosts the grid in the same non-activating key panel as the List
+    /// stack (see FolderListStack.swift for why not NSPopover/NSMenu): the
+    /// grid gets the keyboard, so Space toggles Quick Look, while the
+    /// frontmost app keeps its menu bar.
+    final class Coordinator: NSObject {
+        private let panel = FolderListPanel()
+        private let hostingView = NSHostingView(
             rootView: FolderPopoverView(
                 tile: FolderTile(
                     url: URL(fileURLWithPath: "/"),
@@ -2578,11 +2582,13 @@ private struct FolderPopoverPresenter: NSViewRepresentable {
         )
         private var isPresented: Binding<Bool>
         private var preferredEdge: NSRectEdge
-        private var lastContentSize = NSSize(width: 320, height: 240)
+        private var contentSize = NSSize(width: 320, height: 240)
         private weak var anchorView: NSView?
-        private var isInterruptingAutohide = false
-        private var globalClickMonitor: Any?
-        private var localClickMonitor: Any?
+        private weak var mainWindow: MainWindow?
+        private var isShown = false
+        private var shownAt: TimeInterval = 0
+        private var monitors: [Any] = []
+        private var cancellables: Set<AnyCancellable> = []
         private var dragEndSubscription: AnyCancellable?
 
         init(
@@ -2594,10 +2600,9 @@ private struct FolderPopoverPresenter: NSViewRepresentable {
             self.isPresented = isPresented
             self.preferredEdge = preferredEdge
             super.init()
-            popover.contentViewController = hostingController
-            popover.animates = true
-            popover.behavior = .transient
-            popover.delegate = self
+            panel.hasShadow = true
+            hostingView.autoresizingMask = [.width, .height]
+            panel.contentView = hostingView
             update(
                 tile: tile,
                 initialSnapshot: initialSnapshot,
@@ -2614,10 +2619,11 @@ private struct FolderPopoverPresenter: NSViewRepresentable {
         ) {
             self.isPresented = isPresented
             self.preferredEdge = preferredEdge
-            hostingController.rootView = FolderPopoverView(
+            hostingView.rootView = FolderPopoverView(
                 tile: tile,
                 initialSnapshot: initialSnapshot,
                 isPresented: isPresented,
+                quickLookOwner: self,
                 onPopoverSizeChange: { [weak self] size in
                     self?.updateContentSize(size)
                 }
@@ -2625,35 +2631,77 @@ private struct FolderPopoverPresenter: NSViewRepresentable {
         }
 
         func show(relativeTo view: NSView) {
-            guard view.window != nil, !popover.isShown else { return }
+            guard !isShown, let main = view.window as? MainWindow else { return }
+            isShown = true
+            shownAt = ProcessInfo.processInfo.systemUptime
             anchorView = view
-            beginAutohideInterruption(for: view)
-            updateContentSize(lastContentSize)
-            popover.show(relativeTo: anchorRect(in: view.bounds), of: view, preferredEdge: preferredEdge)
+            mainWindow = main
+            main.addChildWindow(panel, ordered: .above)
+            panel.level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 1)
+            main.beginInteraction()
+            layout()
+            panel.makeKeyAndOrderFront(nil)
             installClickAwayMonitors()
+            observeChanges(main: main)
             installDragEndSubscriptionIfNeeded()
         }
 
         func close() {
+            guard isShown else { return }
+            isShown = false
+            FolderQuickLookController.shared.close(owner: self)
             removeClickAwayMonitors()
+            cancellables.removeAll()
             cancelDragEndSubscription()
-            endAutohideInterruption()
-            popover.performClose(nil)
-        }
-
-        func popoverDidClose(_ notification: Notification) {
-            removeClickAwayMonitors()
-            cancelDragEndSubscription()
-            endAutohideInterruption()
-            guard isPresented.wrappedValue else { return }
-            DispatchQueue.main.async { [isPresented] in
-                isPresented.wrappedValue = false
+            mainWindow?.removeChildWindow(panel)
+            panel.orderOut(nil)
+            mainWindow?.endInteraction()
+            if isPresented.wrappedValue {
+                DispatchQueue.main.async { [isPresented] in
+                    isPresented.wrappedValue = false
+                }
             }
         }
 
-        /// Mirrors AppFolderPopoverPresenter: when the popover opens during
-        /// an active drag, watch DockDragService so the popover closes when
-        /// the drag ends, drop on us, drop elsewhere, or cancel.
+        private func layout() {
+            guard isShown, let anchorView, let window = anchorView.window,
+                  let screen = window.screen ?? NSScreen.main else { return }
+            let anchor = window.convertToScreen(anchorView.convert(anchorView.bounds, to: nil))
+            let frame = FolderListLayout.clamp(
+                FolderListLayout.rootFrame(
+                    anchor: anchor,
+                    side: FolderListStackController.side(for: preferredEdge),
+                    size: contentSize
+                ),
+                to: screen.visibleFrame
+            )
+            panel.setFrame(frame, display: true)
+            panel.invalidateShadow()
+        }
+
+        private func observeChanges(main: MainWindow) {
+            let center = NotificationCenter.default
+            center.publisher(for: NSWindow.didMoveNotification, object: main)
+                .merge(with: center.publisher(for: NSWindow.didResizeNotification, object: main))
+                .merge(with: center.publisher(for: NSWindow.didChangeScreenNotification, object: main))
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] _ in self?.layout() }
+                .store(in: &cancellables)
+
+            NSWorkspace.shared.notificationCenter
+                .publisher(for: NSWorkspace.didActivateApplicationNotification)
+                .filter { notification in
+                    let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                    return app?.processIdentifier != ProcessInfo.processInfo.processIdentifier
+                }
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] _ in self?.close() }
+                .store(in: &cancellables)
+        }
+
+        /// Mirrors AppFolderPopoverPresenter: when the grid opens during
+        /// an active drag, watch DockDragService so it closes when the drag
+        /// ends, drop on us, drop elsewhere, or cancel.
         private func installDragEndSubscriptionIfNeeded() {
             cancelDragEndSubscription()
             guard DockDragService.shared.kind != nil else { return }
@@ -2673,85 +2721,46 @@ private struct FolderPopoverPresenter: NSViewRepresentable {
 
         private func dismissAfterDragEnd() {
             cancelDragEndSubscription()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self, isPresented] in
-                guard let self else { return }
-                if isPresented.wrappedValue {
-                    self.popover.performClose(nil)
-                    isPresented.wrappedValue = false
-                }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+                self?.close()
             }
         }
 
         private func installClickAwayMonitors() {
             removeClickAwayMonitors()
             let mask: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
-            globalClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] _ in
-                self?.dismissForClickAway()
+            if let global = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: { [weak self] event in
+                self?.handleClick(event)
+            }) {
+                monitors.append(global)
             }
-            localClickMonitor = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
-                guard let self else { return event }
-                let popoverWindow = self.popover.contentViewController?.view.window
-                if event.window !== popoverWindow {
-                    self.dismissForClickAway()
-                }
+            if let local = NSEvent.addLocalMonitorForEvents(matching: mask, handler: { [weak self] event in
+                self?.handleClick(event)
                 return event
+            }) {
+                monitors.append(local)
             }
         }
 
         private func removeClickAwayMonitors() {
-            if let monitor = globalClickMonitor {
-                NSEvent.removeMonitor(monitor)
-                globalClickMonitor = nil
-            }
-            if let monitor = localClickMonitor {
-                NSEvent.removeMonitor(monitor)
-                localClickMonitor = nil
-            }
+            monitors.forEach(NSEvent.removeMonitor)
+            monitors.removeAll()
         }
 
-        private func dismissForClickAway() {
-            removeClickAwayMonitors()
-            DispatchQueue.main.async { [weak self, isPresented] in
-                self?.popover.performClose(nil)
-                if isPresented.wrappedValue {
-                    isPresented.wrappedValue = false
-                }
-            }
-        }
-
-        private func beginAutohideInterruption(for view: NSView) {
-            guard !isInterruptingAutohide else { return }
-            (view.window as? MainWindow)?.beginInteraction()
-            isInterruptingAutohide = true
-        }
-
-        private func endAutohideInterruption() {
-            guard isInterruptingAutohide else { return }
-            (anchorView?.window as? MainWindow)?.endInteraction()
-            isInterruptingAutohide = false
+        private func handleClick(_ event: NSEvent) {
+            // The click that opened the grid can arrive after we install.
+            guard isShown, event.timestamp > shownAt else { return }
+            let point = NSEvent.mouseLocation
+            if panel.frame.contains(point) { return }
+            if FolderQuickLookController.shared.isShowing(for: self),
+               FolderQuickLookController.shared.frame?.contains(point) == true { return }
+            DispatchQueue.main.async { [weak self] in self?.close() }
         }
 
         private func updateContentSize(_ size: CGSize) {
-            let contentSize = NSSize(width: size.width, height: size.height)
-            guard contentSize.width > 0, contentSize.height > 0 else { return }
-            lastContentSize = contentSize
-            hostingController.preferredContentSize = contentSize
-            popover.contentSize = contentSize
-        }
-
-        private func anchorRect(in bounds: NSRect) -> NSRect {
-            switch preferredEdge {
-            case .minX:
-                NSRect(x: bounds.minX, y: bounds.midY - 0.5, width: 1, height: 1)
-            case .maxX:
-                NSRect(x: bounds.maxX - 1, y: bounds.midY - 0.5, width: 1, height: 1)
-            case .minY:
-                NSRect(x: bounds.midX - 0.5, y: bounds.minY, width: 1, height: 1)
-            case .maxY:
-                NSRect(x: bounds.midX - 0.5, y: bounds.maxY - 1, width: 1, height: 1)
-            @unknown default:
-                NSRect(x: bounds.midX - 0.5, y: bounds.maxY - 1, width: 1, height: 1)
-            }
+            guard size.width > 0, size.height > 0 else { return }
+            contentSize = NSSize(width: size.width, height: size.height)
+            layout()
         }
     }
 }
