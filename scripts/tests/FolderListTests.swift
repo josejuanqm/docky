@@ -119,6 +119,16 @@ struct FolderListTests {
         check(!FileManager.default.fileExists(atPath: nested.appendingPathComponent("Folder").path), "no recursive copy into a subfolder")
         check(FolderItemInfo.isSameVolume(folder, nested), "same volume detected")
         check(!FolderItemInfo.isSameVolume(folder, temp.appendingPathComponent("missing")), "unknown volume counts as different (copy)")
+        // A name clash in the destination is reported, and the source survives.
+        let clashSource = temp.appendingPathComponent("clash.txt")
+        let clashDestination = temp.appendingPathComponent("Dest")
+        try? FileManager.default.createDirectory(at: clashDestination, withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: clashSource.path, contents: Data("a".utf8))
+        FileManager.default.createFile(atPath: clashDestination.appendingPathComponent("clash.txt").path, contents: Data("b".utf8))
+        let dropFailures = FolderItemInfo.moveItems([clashSource], into: clashDestination)
+        check(dropFailures.count == 1 && dropFailures[0].hasPrefix("clash.txt:"), "drop: name clash reported as a failure")
+        check(FileManager.default.fileExists(atPath: clashSource.path), "drop: failed move keeps the source")
+        check(FolderItemInfo.moveItems([folder], into: folder).isEmpty, "drop: skipping a folder into itself isn't a failure")
         try? FileManager.default.removeItem(at: temp)
 
         // Grid arrow keys: 10 items, 4 per row (rows: 0-3, 4-7, 8-9).

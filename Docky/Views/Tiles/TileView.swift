@@ -2559,7 +2559,7 @@ private struct FolderPopoverPresenter: NSViewRepresentable {
     }
 
     static func dismantleNSView(_ nsView: FolderPopoverAnchorView, coordinator: Coordinator) {
-        coordinator.close()
+        coordinator.close(notify: false)
     }
 
     /// Hosts the grid in the same non-activating key panel as the List
@@ -2646,7 +2646,10 @@ private struct FolderPopoverPresenter: NSViewRepresentable {
             installDragEndSubscriptionIfNeeded()
         }
 
-        func close() {
+        /// `notify` resets the binding synchronously, so a tile click right
+        /// after can't toggle a stale `true` back to false. Off when the tile
+        /// is being torn down (its state goes with it).
+        func close(notify: Bool = true) {
             guard isShown else { return }
             isShown = false
             FolderQuickLookController.shared.close(owner: self)
@@ -2656,10 +2659,8 @@ private struct FolderPopoverPresenter: NSViewRepresentable {
             mainWindow?.removeChildWindow(panel)
             panel.orderOut(nil)
             mainWindow?.endInteraction()
-            if isPresented.wrappedValue {
-                DispatchQueue.main.async { [isPresented] in
-                    isPresented.wrappedValue = false
-                }
+            if notify, isPresented.wrappedValue {
+                isPresented.wrappedValue = false
             }
         }
 

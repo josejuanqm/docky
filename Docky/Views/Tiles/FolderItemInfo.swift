@@ -29,11 +29,11 @@ enum FolderItemInfo {
 
     /// Moves dropped file URLs into `destination`, copying when a move fails
     /// (e.g. across volumes). Skips items already in that folder. Calls
-    /// `completion` on the main queue.
+    /// `completion` on the main queue with the items that failed.
     nonisolated static func moveDroppedFiles(
         providers: [NSItemProvider],
         into destination: URL,
-        completion: @escaping @MainActor @Sendable () -> Void
+        completion: @escaping @MainActor @Sendable (_ failures: [String]) -> Void
     ) {
         let typeID = UTType.fileURL.identifier
         let group = DispatchGroup()
@@ -52,27 +52,35 @@ enum FolderItemInfo {
 
         // File operations off the main thread: a big copy mustn't freeze the dock.
         group.notify(queue: .global(qos: .userInitiated)) {
-            moveItems(collected, into: destination)
-            Task { @MainActor in completion() }
+            let failures = moveItems(collected, into: destination)
+            Task { @MainActor in completion(failures) }
         }
     }
 
     /// Like Finder: moves within a volume, copies across volumes (a move
     /// there would delete the source). Never drops a folder into itself.
-    nonisolated static func moveItems(_ sources: [URL], into destination: URL) {
+    /// Returns "name: reason" for each item that couldn't be moved or copied.
+    @discardableResult
+    nonisolated static func moveItems(_ sources: [URL], into destination: URL) -> [String] {
         let destinationPath = destination.standardizedFileURL.path
+        var failures: [String] = []
         for source in sources {
             let sourcePath = source.standardizedFileURL.path
             let target = destination.appendingPathComponent(source.lastPathComponent)
             guard target.standardizedFileURL != source.standardizedFileURL,
                   destinationPath != sourcePath,
                   !destinationPath.hasPrefix(sourcePath + "/") else { continue }
-            if isSameVolume(source, destination) {
-                try? FileManager.default.moveItem(at: source, to: target)
-            } else {
-                try? FileManager.default.copyItem(at: source, to: target)
+            do {
+                if isSameVolume(source, destination) {
+                    try FileManager.default.moveItem(at: source, to: target)
+                } else {
+                    try FileManager.default.copyItem(at: source, to: target)
+                }
+            } catch {
+                failures.append("\(source.lastPathComponent): \(error.localizedDescription)")
             }
         }
+        return failures
     }
 
     nonisolated static func isSameVolume(_ a: URL, _ b: URL) -> Bool {

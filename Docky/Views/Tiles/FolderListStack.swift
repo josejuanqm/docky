@@ -182,7 +182,11 @@ final class FolderListStackController: NSObject, ObservableObject {
     func present(tile: FolderTile, initialSnapshot: FolderContentsSnapshot, anchorView: NSView, edge: NSRectEdge) {
         self.tile = tile
         self.anchorView = anchorView
-        guard !isPresented, let main = anchorView.window as? MainWindow else { return }
+        if isPresented {
+            if columns.first?.url != tile.url { replaceRoot(with: tile.url) }
+            return
+        }
+        guard let main = anchorView.window as? MainWindow else { return }
         isPresented = true
         presentedAt = ProcessInfo.processInfo.systemUptime
         mainWindow = main
@@ -207,9 +211,28 @@ final class FolderListStackController: NSObject, ObservableObject {
         observeChanges(main: main)
     }
 
+    /// The tile now points at another folder: start over from its root.
+    private func replaceRoot(with url: URL) {
+        FolderQuickLookController.shared.close(owner: self)
+        closeColumns(after: 0)
+        if let old = columns.first {
+            endWatching(old.url)
+            loadTasks[old.id]?.cancel()
+            loadTasks[old.id] = nil
+            rowFrames[old.id] = nil
+        }
+        let root = Column(url: url, isRoot: true)
+        columns = [root]
+        focusedColumn = 0
+        beginWatching(url)
+        reload(columnID: root.id)
+        layout()
+    }
+
     /// Breaks the controller → panel → hosting view → controller cycle when
     /// the tile goes away.
     func tearDown() {
+        onDismiss = nil // the tile's state is going away with it
         dismiss()
         panel?.keyHandler = nil
         panel?.contentView = nil
@@ -237,8 +260,10 @@ final class FolderListStackController: NSObject, ObservableObject {
         rowFrames.removeAll()
         highlightFirstOnLoad.removeAll()
         typeBuffer = ""
-        let onDismiss = self.onDismiss
-        DispatchQueue.main.async { onDismiss?() }
+        // Synchronously, so a tile click right after can't toggle a stale
+        // `true` back to false. Never called during a view update with the
+        // binding still true: updateNSView only dismisses when it's false.
+        onDismiss?()
     }
 
     private func makePanel() -> FolderListPanel {
@@ -564,7 +589,7 @@ final class FolderListStackController: NSObject, ObservableObject {
         case .item(let url):
             if columns[columnIndex].folders.contains(url) {
                 setHighlight(column: columnIndex, row: rowIndex, openSubmenu: false)
-                openChild(of: columnIndex, row: rowIndex, focus: false)
+                openChild(of: columnIndex, row: rowIndex, focus: true)
             } else {
                 NSWorkspace.shared.open(url)
                 dismiss()
@@ -580,7 +605,14 @@ final class FolderListStackController: NSObject, ObservableObject {
     }
 
     func reportRowFrame(column id: UUID, row: Row, frame: CGRect) {
+        guard rowFrames[id]?[row] != frame else { return }
         rowFrames[id, default: [:]][row] = frame
+        // The opener row moved (its column scrolled): keep the submenu beside it.
+        if let index = columns.firstIndex(where: { $0.id == id }), index + 1 < columns.count,
+           let highlighted = columns[index].highlighted,
+           columns[index].rows.indices.contains(highlighted), columns[index].rows[highlighted] == row {
+            layout()
+        }
     }
 
     // MARK: - Drag and drop
@@ -595,9 +627,10 @@ final class FolderListStackController: NSObject, ObservableObject {
 
     func drop(_ providers: [NSItemProvider], into folder: URL) -> Bool {
         springLoadTask?.cancel()
-        FolderItemInfo.moveDroppedFiles(providers: providers, into: folder) { [weak self] in
+        FolderItemInfo.moveDroppedFiles(providers: providers, into: folder) { [weak self] failures in
             DockDragService.shared.clear()
             self?.dismiss()
+            presentDropFailureAlert(failures)
         }
         return true
     }

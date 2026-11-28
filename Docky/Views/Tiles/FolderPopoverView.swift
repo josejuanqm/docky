@@ -434,9 +434,10 @@ struct FolderPopoverView: View {
     /// Cross-volume drops fall back to a copy. Skips items that already live
     /// in the destination folder.
     private func moveDroppedFiles(providers: [NSItemProvider], into destination: URL) {
-        FolderItemInfo.moveDroppedFiles(providers: providers, into: destination) {
+        FolderItemInfo.moveDroppedFiles(providers: providers, into: destination) { failures in
             isPresented = false
             DockDragService.shared.clear()
+            presentDropFailureAlert(failures)
         }
     }
 
@@ -756,6 +757,22 @@ private final class KeyMonitorView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? {
         nil
     }
+}
+
+/// Finder-style report for files a drop couldn't move or copy (name
+/// clash, permissions, full disk). Does nothing when all succeeded.
+@MainActor
+func presentDropFailureAlert(_ failures: [String]) {
+    guard !failures.isEmpty else { return }
+    let alert = NSAlert()
+    alert.messageText = failures.count == 1
+        ? String(localized: "Couldn't move 1 item")
+        : String(localized: "Couldn't move \(failures.count) items")
+    alert.informativeText = failures.prefix(10).joined(separator: "\n")
+        + (failures.count > 10 ? "\n…" : "")
+    alert.alertStyle = .warning
+    alert.addButton(withTitle: "OK")
+    alert.runModal()
 }
 
 final class FolderQuickLookController: NSObject, QLPreviewPanelDataSource, QLPreviewPanelDelegate {
