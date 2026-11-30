@@ -2577,6 +2577,23 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
         }
     }
 
+    /// Show a Launchpad window on each connected display instead of only
+    /// the display under the pointer.
+    var showsLaunchpadOnAllScreens: Bool {
+        didSet {
+            guard showsLaunchpadOnAllScreens != oldValue else { return }
+            defaults.set(showsLaunchpadOnAllScreens, forKey: Keys.showsLaunchpadOnAllScreens)
+        }
+    }
+
+    /// Optional global four-finger pinch on a multitouch trackpad.
+    var enablesLaunchpadPinchGesture: Bool {
+        didSet {
+            guard enablesLaunchpadPinchGesture != oldValue else { return }
+            defaults.set(enablesLaunchpadPinchGesture, forKey: Keys.enablesLaunchpadPinchGesture)
+        }
+    }
+
     /// Global shortcut that toggles Docky's Launchpad overlay.
     var launchpadShortcut: KeyboardShortcut {
         didSet {
@@ -3685,6 +3702,8 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
         static let launchpadBackgroundBlursImage = "docky.launchpadBackgroundBlursImage"
         static let launchpadLayoutAxis = "docky.launchpadLayoutAxis"
         static let launchpadSortMode = "docky.launchpadSortMode"
+        static let showsLaunchpadOnAllScreens = "docky.showsLaunchpadOnAllScreens"
+        static let enablesLaunchpadPinchGesture = "docky.enablesLaunchpadPinchGesture"
         static let launchpadShortcut = "docky.launchpadShortcut"
         static let enablesWindowSwitcher = "docky.enablesWindowSwitcher"
         static let includesMinimizedWindows = "docky.includesMinimizedWindows"
@@ -3807,6 +3826,8 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
         static let launchpadBackgroundBlursImage = true
         static let launchpadLayoutAxis: LaunchpadLayoutAxis = .defaultForCurrentOS
         static let launchpadSortMode: LaunchpadSortMode = .manual
+        static let showsLaunchpadOnAllScreens = false
+        static let enablesLaunchpadPinchGesture = false
         static let launchpadShortcut = KeyboardShortcut.empty
         static let enablesWindowSwitcher = true
         static let includesMinimizedWindows = true
@@ -3939,6 +3960,8 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
         let storedLaunchpadBackgroundBlursImage = defaults.object(forKey: Keys.launchpadBackgroundBlursImage) as? Bool
         let storedLaunchpadLayoutAxis = defaults.string(forKey: Keys.launchpadLayoutAxis)
         let storedLaunchpadSortMode = defaults.string(forKey: Keys.launchpadSortMode)
+        let storedShowsLaunchpadOnAllScreens = defaults.object(forKey: Keys.showsLaunchpadOnAllScreens) as? Bool
+        let storedEnablesLaunchpadPinchGesture = defaults.object(forKey: Keys.enablesLaunchpadPinchGesture) as? Bool
         let storedLaunchpadShortcut = defaults.data(forKey: Keys.launchpadShortcut)
         let storedEnablesWindowSwitcher = defaults.object(forKey: Keys.enablesWindowSwitcher) as? Bool
         let storedIncludesMinimizedWindows = defaults.object(forKey: Keys.includesMinimizedWindows) as? Bool
@@ -4111,6 +4134,8 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
         self.launchpadSortMode = storedLaunchpadSortMode
             .flatMap(LaunchpadSortMode.init(rawValue:))
             ?? DefaultValues.launchpadSortMode
+        self.showsLaunchpadOnAllScreens = storedShowsLaunchpadOnAllScreens ?? DefaultValues.showsLaunchpadOnAllScreens
+        self.enablesLaunchpadPinchGesture = storedEnablesLaunchpadPinchGesture ?? DefaultValues.enablesLaunchpadPinchGesture
         self.launchpadShortcut = Self.decodeKeyboardShortcut(from: storedLaunchpadShortcut) ?? DefaultValues.launchpadShortcut
         self.enablesWindowSwitcher = storedEnablesWindowSwitcher ?? DefaultValues.enablesWindowSwitcher
         self.includesMinimizedWindows = storedIncludesMinimizedWindows ?? DefaultValues.includesMinimizedWindows
@@ -4409,6 +4434,8 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
         launchpadOverlayTransparency = DefaultValues.launchpadOverlayTransparency
         launchpadGridColumnCount = DefaultValues.launchpadGridColumnCount
         launchpadGridRowCount = DefaultValues.launchpadGridRowCount
+        showsLaunchpadOnAllScreens = DefaultValues.showsLaunchpadOnAllScreens
+        enablesLaunchpadPinchGesture = DefaultValues.enablesLaunchpadPinchGesture
         launchpadShortcut = DefaultValues.launchpadShortcut
         enablesWindowSwitcher = DefaultValues.enablesWindowSwitcher
         includesMinimizedWindows = DefaultValues.includesMinimizedWindows

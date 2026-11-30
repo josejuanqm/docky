@@ -64,6 +64,22 @@ struct LaunchpadSettingsView: View {
                 .padding(.vertical, 4)
             }
 
+            Section("Displays") {
+                Toggle("Show Launchpad on all displays", isOn: $preferences.showsLaunchpadOnAllScreens)
+                    .disabled(!preferences.enablesLaunchpadOverlay)
+                Text("Open Launchpad on every connected display. When off, it opens on the display with the pointer.")
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Section("Trackpad") {
+                Toggle("Open with a four-finger pinch", isOn: $preferences.enablesLaunchpadPinchGesture)
+                    .disabled(!preferences.enablesLaunchpadOverlay)
+                Text("Pinch four fingers together on your trackpad to open Docky's Launchpad from any app.")
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
             Section("Layout") {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {

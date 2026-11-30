@@ -51,6 +51,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
         _ = AppUpdateService.shared
         _ = LaunchpadHotKeyService.shared
+        _ = LaunchpadPinchGestureService.shared
         _ = LaunchpadOverlayService.shared
         AppUpdateService.shared.checkForUpdatesInBackground()
         WindowReservationService.shared.start()
