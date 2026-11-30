@@ -561,6 +561,18 @@ struct TileView: View {
                     .padding(runningIndicatorEdge, runningIndicatorInset)
                     .offset(x: runningIndicatorOffsetVector.width, y: runningIndicatorOffsetVector.height)
             }
+            .background {
+                if case .app(let app) = tile.content {
+                    AppWindowScrollMonitor(isEnabled: isHovering && !isDragging && !editMode.isActive && !isContextMenuPresented) { direction in
+                        guard workspace.cycleAppWindow(bundleIdentifier: app.bundleIdentifier, direction: direction) else { return false }
+                        windowPreviewDelayTask?.cancel()
+                        windowPreviewDelayTask = nil
+                        WindowPreviewWindowController.shared.dismiss(sourceTileID: tile.id)
+                        isTooltipPresented = false
+                        return true
+                    }
+                }
+            }
             .overlay(alignment: .topTrailing) {
                 if let badgeText {
                     DockBadgeView(text: badgeText)
@@ -771,7 +783,22 @@ struct TileView: View {
             switch preferences.effectiveActiveIndicatorShape {
             case .none:
                 EmptyView()
-            case .dot, .pill, .underline:
+            case .dot:
+                Group {
+                    if case .app(let app) = tile.content {
+                        AppWindowRunningDots(
+                            bundleIdentifier: app.bundleIdentifier,
+                            diameter: runningIndicatorThickness,
+                            maxLength: effectiveTileSize,
+                            isVertical: position.isVertical
+                        )
+                    } else {
+                        runningIndicatorShape
+                            .frame(width: runningIndicatorSize.width, height: runningIndicatorSize.height)
+                    }
+                }
+                .foregroundStyle(Color(nsColor: preferences.effectiveActiveIndicatorColor).opacity(0.9))
+            case .pill, .underline:
                 runningIndicatorShape
                     .frame(width: runningIndicatorSize.width, height: runningIndicatorSize.height)
                     .foregroundStyle(Color(nsColor: preferences.effectiveActiveIndicatorColor).opacity(0.9))
@@ -1445,7 +1472,7 @@ struct TileView: View {
                 StartMenuService.shared.toggle()
                 return
             }
-            WorkspaceService.shared.activateOrOpen(bundleIdentifier: app.bundleIdentifier)
+            WorkspaceService.shared.activateOrOpen(bundleIdentifier: app.bundleIdentifier, focusSingleWindow: true)
         case .minimizedWindow(let window):
             isTooltipPresented = false
             _ = WorkspaceService.shared.restoreMinimizedWindow(window)
@@ -3284,6 +3311,96 @@ final class FilePreviewMenuItemView: NSView, NSDraggingSource {
             DispatchQueue.main.async {
                 self?.imageView.image = nsImage
             }
+        }
+    }
+}
+
+/// Observe window counts here so a registry update doesn't rebuild the whole tile.
+private struct AppWindowRunningDots: View {
+    let bundleIdentifier: String
+    let diameter: CGFloat
+    let maxLength: CGFloat
+    let isVertical: Bool
+    @ObservedObject private var registry = WindowRegistry.shared
+
+    var body: some View {
+        let windowCount = registry.windows(forBundleIdentifier: bundleIdentifier).count
+        let count = max(1, windowCount)
+        let gap = diameter * 0.75
+        let length = CGFloat(count) * diameter + CGFloat(count - 1) * gap
+        let scale = min(1, maxLength / max(length, 1))
+        let layout = isVertical
+            ? AnyLayout(VStackLayout(spacing: gap * scale))
+            : AnyLayout(HStackLayout(spacing: gap * scale))
+        layout {
+            ForEach(0..<count, id: \.self) { _ in
+                Circle().frame(width: diameter * scale, height: diameter * scale)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(windowCount == 0 ? Text("Running") : Text("\(windowCount) open windows"))
+    }
+}
+
+/// Only the hovered app tile listens for wheel events. Using a background
+/// monitor preserves the existing icon's click, drag, and context-menu gestures.
+private struct AppWindowScrollMonitor: NSViewRepresentable {
+    let isEnabled: Bool
+    let onScroll: (Int) -> Bool
+
+    func makeCoordinator() -> Coordinator { Coordinator(onScroll: onScroll) }
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView(frame: .zero)
+        if isEnabled { context.coordinator.start(in: view) }
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        context.coordinator.onScroll = onScroll
+        if isEnabled { context.coordinator.start(in: nsView) }
+        else { context.coordinator.stop() }
+    }
+
+    static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) { coordinator.stop() }
+
+    final class Coordinator {
+        var onScroll: (Int) -> Bool
+        private var monitor: Any?
+        private var lastScrollTimestamp: TimeInterval?
+        private var accumulatedDelta: CGFloat = 0
+
+        init(onScroll: @escaping (Int) -> Bool) { self.onScroll = onScroll }
+
+        func start(in view: NSView) {
+            guard monitor == nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self, weak view] event in
+                guard let self, let view, let window = view.window,
+                      window.isVisible, event.window === window,
+                      view.bounds.contains(view.convert(event.locationInWindow, from: nil)) else { return event }
+                let delta = abs(event.scrollingDeltaY) >= abs(event.scrollingDeltaX)
+                    ? event.scrollingDeltaY : event.scrollingDeltaX
+                guard delta != 0 else { return event }
+                if let last = self.lastScrollTimestamp, event.timestamp - last < 0.2 { return nil }
+                if event.hasPreciseScrollingDeltas {
+                    self.accumulatedDelta += delta
+                    guard abs(self.accumulatedDelta) >= 8 else { return nil }
+                } else {
+                    self.accumulatedDelta = delta
+                }
+                let direction = self.accumulatedDelta < 0 ? 1 : -1
+                self.accumulatedDelta = 0
+                guard self.onScroll(direction) else { return event }
+                self.lastScrollTimestamp = event.timestamp
+                return nil
+            }
+        }
+
+        func stop() {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+            lastScrollTimestamp = nil
+            accumulatedDelta = 0
         }
     }
 }
