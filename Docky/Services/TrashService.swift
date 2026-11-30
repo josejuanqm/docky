@@ -2,10 +2,15 @@
 //  TrashService.swift
 //  Docky
 //
+//  ~/.Trash is TCC-protected: without Full Disk Access (or after a re-sign
+//  invalidates the grant) both listing it and open(O_EVTONLY) fail, which
+//  used to leave the tile stuck on the empty icon. stat() still works, so
+//  we poll the directory's mtime and, when listing is blocked, ask Finder
+//  for the item count instead.
+//
 
 import AppKit
 import Combine
-import Dispatch
 import Foundation
 
 final class TrashService: ObservableObject {
@@ -14,55 +19,52 @@ final class TrashService: ObservableObject {
     @Published private(set) var isEmpty = true
 
     private let trashURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".Trash", isDirectory: true)
-    private var trashFileDescriptor: CInt = -1
-    private var trashSource: DispatchSourceFileSystemObject?
+    private var lastModified: timespec?
+    private var pollTimer: Timer?
 
     private init() {
         refresh()
-        startWatchingTrashDirectory()
+        // ponytail: 1s stat poll; stat is a cheap syscall and works without FDA, unlike a vnode watcher.
+        pollTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            self?.refreshIfModified()
+        }
     }
 
     deinit {
-        trashSource?.cancel()
-        if trashFileDescriptor >= 0 {
-            close(trashFileDescriptor)
-        }
+        pollTimer?.invalidate()
     }
 
     func refresh() {
-        let fileManager = FileManager.default
-        let contents = try? fileManager.contentsOfDirectory(
+        lastModified = modificationTime()
+
+        if let contents = try? FileManager.default.contentsOfDirectory(
             at: trashURL,
             includingPropertiesForKeys: nil,
             options: [.skipsHiddenFiles]
-        )
-
-        isEmpty = contents?.isEmpty != false
-    }
-
-    private func startWatchingTrashDirectory() {
-        let descriptor = open(trashURL.path, O_EVTONLY)
-        guard descriptor >= 0 else {
+        ) {
+            isEmpty = contents.isEmpty
             return
         }
 
-        trashFileDescriptor = descriptor
-
-        let source = DispatchSource.makeFileSystemObjectSource(
-            fileDescriptor: descriptor,
-            eventMask: [.write, .rename, .delete],
-            queue: DispatchQueue.main
-        )
-
-        source.setEventHandler { [weak self] in
-            self?.refresh()
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let count = try? AppleScriptService.shared.executeDescriptorOnScriptQueue(
+                source: "tell application id \"com.apple.finder\" to count items of trash"
+            )?.int32Value
+            guard let count else { return }
+            DispatchQueue.main.async { self?.isEmpty = count == 0 }
         }
+    }
 
-        source.setCancelHandler { [descriptor] in
-            close(descriptor)
+    private func refreshIfModified() {
+        let current = modificationTime()
+        if current?.tv_sec != lastModified?.tv_sec || current?.tv_nsec != lastModified?.tv_nsec {
+            refresh()
         }
+    }
 
-        trashSource = source
-        source.resume()
+    private func modificationTime() -> timespec? {
+        var info = stat()
+        guard stat(trashURL.path, &info) == 0 else { return nil }
+        return info.st_mtimespec
     }
 }
