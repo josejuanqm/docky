@@ -843,6 +843,12 @@ final class WindowRegistry: ObservableObject {
         let bundleID = window.bundleIdentifier
         let frame = window.frame
 
+        // Opera exposes its sidebar widget as a separate AX window, even
+        // though it isn't an independently switchable browser window.
+        if bundleID == "com.operasoftware.Opera", trimmedTitle == "Browser sidebar widget" {
+            return false
+        }
+
         // Steam emits AX "windows" for its in-app overlay shadows that
         // carry no title and dwarf the actual game window. The real
         // game/library windows always have a title.
@@ -1051,6 +1057,12 @@ final class WindowRegistry: ObservableObject {
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let resolvedTitle = newTitle.isEmpty ? existing.appDisplayName : newTitle
         guard resolvedTitle != existing.windowTitle else { return }
+
+        // The sidebar can acquire its title after the AX creation event.
+        if existing.bundleIdentifier == "com.operasoftware.Opera", resolvedTitle == "Browser sidebar widget" {
+            windows.remove(at: index)
+            return
+        }
 
         windows[index] = AppWindow(
             element: existing.element,
