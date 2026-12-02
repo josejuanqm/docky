@@ -128,7 +128,7 @@ final class WidgetSettingsPanelController: NSObject {
 
     private func beginDockVisibilityHoldIfNeeded() {
         guard heldMainWindow == nil,
-              let mainWindow = NSApp.windows.compactMap({ $0 as? MainWindow }).first else {
+              let mainWindow = MainWindow.interactionWindow else {
             return
         }
         mainWindow.beginInteraction()
@@ -182,7 +182,7 @@ final class WidgetSettingsPanelController: NSObject {
     }
 
     private func convertToScreen(_ frame: CGRect) -> CGRect {
-        guard let dockFrame = NSApp.windows.compactMap({ $0 as? MainWindow }).first?.frame else {
+        guard let dockFrame = (heldMainWindow ?? MainWindow.interactionWindow)?.frame else {
             return frame
         }
         return CGRect(

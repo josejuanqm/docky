@@ -17,6 +17,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     @IBOutlet var window: NSWindow!
     private var mainWindowController: MainWindowController?
+    private var additionalMainWindowControllers: [UInt32: MainWindowController] = [:]
+    private var displayCancellables = Set<AnyCancellable>()
     private var permissionsWindowController: PermissionsWindowController?
     private var settingsWindowController: SettingsWindowController?
     private var debugSnapshotWindowController: NSWindowController?
@@ -394,10 +396,45 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private func showMainWindow() {
         mainWindowController = makeMainWindowController()
         mainWindowController?.showWindow(self)
+        observeChanges { [weak self] in
+            _ = DockyPreferences.shared.windowDisplayTarget
+            self?.synchronizeDisplayWindows()
+        }
+        .store(in: &displayCancellables)
+        NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.synchronizeDisplayWindows() }
+            .store(in: &displayCancellables)
         DockyPreferences.shared.enableOpenAtLoginOnFirstLaunchIfNeeded()
     }
 
-    private func makeMainWindowController() -> MainWindowController? {
+    private func synchronizeDisplayWindows() {
+        guard let primaryWindow = mainWindowController?.window as? MainWindow else { return }
+        let primaryID = NSScreen.screens.first.flatMap(MainWindow.displayID(for:))
+        let screens = DockyPreferences.shared.windowDisplayTarget == .allDisplays
+            ? NSScreen.screens.filter { MainWindow.displayID(for: $0) != primaryID }
+            : []
+        primaryWindow.title = DockyPreferences.shared.windowDisplayTarget == .allDisplays
+            ? "Docky — \(NSScreen.screens.first?.localizedName ?? "")" : "Window"
+        let desiredIDs = Set(screens.compactMap(MainWindow.displayID(for:)))
+        for id in Array(additionalMainWindowControllers.keys) where !desiredIDs.contains(id) {
+            additionalMainWindowControllers.removeValue(forKey: id)?.close()
+        }
+        for screen in screens {
+            guard let id = MainWindow.displayID(for: screen) else { continue }
+            if let panel = additionalMainWindowControllers[id]?.window as? MainWindow {
+                panel.pin(to: screen)
+            } else if let controller = makeMainWindowController(screen: screen) {
+                additionalMainWindowControllers[id] = controller
+                controller.showWindow(self)
+            }
+        }
+        // Loading a nib briefly uses the shared metrics before pinning the
+        // new panel. Restore the original panel's geometry in the same turn.
+        primaryWindow.refreshDisplayFrame()
+    }
+
+    private func makeMainWindowController(screen: NSScreen? = nil) -> MainWindowController? {
         var topLevelObjects: NSArray?
         let didLoadNib = Bundle.main.loadNibNamed(
             "MainWindow",
@@ -413,7 +450,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             return nil
         }
 
-        return MainWindowController(window: mainWindow)
+        if let screen { mainWindow.pin(to: screen) }
+        return MainWindowController(window: mainWindow, includesOverlays: screen == nil)
     }
 
     private func configureMainMenu() {

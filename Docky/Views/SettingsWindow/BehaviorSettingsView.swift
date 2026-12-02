@@ -120,7 +120,7 @@ struct BehaviorSettingsView: View {
                     .labelsHidden()
                 }
 
-                Text("Docky uses a single main window. Choose whether it stays on the primary display or follows the display containing the pointer.")
+                Text("Show Docky on the primary display, on the display containing the pointer, or on all connected displays at once.")
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }

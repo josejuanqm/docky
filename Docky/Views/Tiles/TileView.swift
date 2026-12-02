@@ -63,7 +63,8 @@ struct TileView: View {
         isDocumentDropTarget: Bool = false,
         isAppFolderDropTarget: Bool = false,
         isTrashDropTarget: Bool = false,
-        renderedTileSize: CGFloat? = nil
+        renderedTileSize: CGFloat? = nil,
+        layout: DockLayoutService = .shared
     ) {
         self.tile = tile
         self.isDragging = isDragging
@@ -71,7 +72,7 @@ struct TileView: View {
         self.isAppFolderDropTarget = isAppFolderDropTarget
         self.isTrashDropTarget = isTrashDropTarget
         self.renderedTileSize = renderedTileSize
-        self._layout = ObservedObject(wrappedValue: DockLayoutService.shared)
+        self._layout = ObservedObject(wrappedValue: layout)
         self._preferences = Bindable(wrappedValue: DockyPreferences.shared)
         self._workspace = ObservedObject(wrappedValue: WorkspaceService.shared)
         self._editMode = ObservedObject(wrappedValue: DockEditModeService.shared)
@@ -1145,7 +1146,8 @@ struct TileView: View {
             AppFolderTileView(
                 tile: folder,
                 cornerRadius: nonAppTileCornerRadius,
-                suppressesGroupedOpenedBackdrop: isDragging
+                suppressesGroupedOpenedBackdrop: isDragging,
+                layout: layout
             )
         case .launchpad(let launchpad):
             AppTileView(
@@ -1198,7 +1200,7 @@ struct TileView: View {
         case .spacer, .flexibleSpacer:
             SpacerTileView()
         case .divider:
-            DividerTileView(tileID: tile.id)
+            DividerTileView(tileID: tile.id, layout: layout)
         case .trash:
             TrashTileView(isDropTarget: isTrashDropTarget)
         }
