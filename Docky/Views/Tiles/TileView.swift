@@ -413,21 +413,35 @@ struct TileView: View {
         if isHovering, hasHoverBackground {
             let cornerRadius = preferences.effectiveTileHoverBackgroundCornerRadius
             let opacity = preferences.effectiveTileHoverBackgroundOpacity
-            ZStack {
-                if let url = preferences.effectiveTileHoverBackgroundImageURL,
-                   let image = NSImage(contentsOf: url) {
-                    Image(nsImage: image)
-                        .resizable()
-                        .scaledToFill()
-                } else if let color = preferences.effectiveTileHoverBackgroundColor {
-                    Color(nsColor: color)
+            GeometryReader { proxy in
+                let size = tileBackgroundSize(in: proxy.size, padding: preferences.effectiveTileHoverBackgroundPadding)
+                ZStack {
+                    if let url = preferences.effectiveTileHoverBackgroundImageURL,
+                       let image = NSImage(contentsOf: url) {
+                        Image(nsImage: image)
+                            .resizable()
+                            .scaledToFill()
+                    } else if let color = preferences.effectiveTileHoverBackgroundColor {
+                        Color(nsColor: color)
+                    }
                 }
+                .frame(width: size.width, height: size.height)
+                .opacity(opacity)
+                .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
             }
-            .opacity(opacity)
-            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-            .padding(layout.scaled(preferences.effectiveTileHoverBackgroundPadding))
             .allowsHitTesting(false)
         }
+    }
+
+    /// The cross-axis tile padding makes icon tiles rectangular. Base the
+    /// square highlight on the larger side so its inset doesn't hide the
+    /// horizontal halo behind the icon. Widget tiles retain their own bounds.
+    private func tileBackgroundSize(in bounds: CGSize, padding: CGFloat) -> CGSize {
+        let side = max(bounds.width, bounds.height)
+        let size = widgetRenderedSpan == nil ? CGSize(width: side, height: side) : bounds
+        let inset = layout.scaled(padding) * 2
+        return CGSize(width: max(0, size.width - inset), height: max(0, size.height - inset))
     }
 
     private var hasHoverBackground: Bool {
@@ -458,19 +472,23 @@ struct TileView: View {
         if isFrontmostTile, hasActiveBackground {
             let cornerRadius = preferences.effectiveTileActiveBackgroundCornerRadius
             let opacity = preferences.effectiveTileActiveBackgroundOpacity
-            ZStack {
-                if let url = preferences.effectiveTileActiveBackgroundImageURL,
-                   let image = NSImage(contentsOf: url) {
-                    Image(nsImage: image)
-                        .resizable()
-                        .scaledToFill()
-                } else if let color = preferences.effectiveTileActiveBackgroundColor {
-                    Color(nsColor: color)
+            GeometryReader { proxy in
+                let size = tileBackgroundSize(in: proxy.size, padding: preferences.effectiveTileActiveBackgroundPadding)
+                ZStack {
+                    if let url = preferences.effectiveTileActiveBackgroundImageURL,
+                       let image = NSImage(contentsOf: url) {
+                        Image(nsImage: image)
+                            .resizable()
+                            .scaledToFill()
+                    } else if let color = preferences.effectiveTileActiveBackgroundColor {
+                        Color(nsColor: color)
+                    }
                 }
+                .frame(width: size.width, height: size.height)
+                .opacity(opacity)
+                .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
             }
-            .opacity(opacity)
-            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-            .padding(layout.scaled(preferences.effectiveTileActiveBackgroundPadding))
             .allowsHitTesting(false)
         }
     }
