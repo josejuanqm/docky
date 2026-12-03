@@ -425,6 +425,7 @@ struct TileView: View {
             }
             .opacity(opacity)
             .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .padding(layout.scaled(preferences.effectiveTileHoverBackgroundPadding))
             .allowsHitTesting(false)
         }
     }
@@ -469,6 +470,7 @@ struct TileView: View {
             }
             .opacity(opacity)
             .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .padding(layout.scaled(preferences.effectiveTileActiveBackgroundPadding))
             .allowsHitTesting(false)
         }
     }

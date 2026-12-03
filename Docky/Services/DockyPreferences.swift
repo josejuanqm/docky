@@ -1034,10 +1034,12 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
         Keys.tileHoverBackgroundImagePath,
         Keys.tileHoverBackgroundOpacity,
         Keys.tileHoverBackgroundCornerRadius,
+        Keys.tileHoverBackgroundPadding,
         Keys.tileActiveBackgroundColor,
         Keys.tileActiveBackgroundImagePath,
         Keys.tileActiveBackgroundOpacity,
         Keys.tileActiveBackgroundCornerRadius,
+        Keys.tileActiveBackgroundPadding,
         Keys.widget1xContentPadding,
         Keys.widget1xCornerRadius,
         Keys.widget2xContentPadding,
@@ -1242,6 +1244,18 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
         }
     }
 
+    var tileHoverBackgroundPadding: CGFloat? {
+        didSet {
+            guard tileHoverBackgroundPadding != oldValue else { return }
+            persistOptionalDouble(tileHoverBackgroundPadding, forKey: Keys.tileHoverBackgroundPadding)
+            if tileHoverBackgroundPadding == nil {
+                clearAppearanceOverride(Keys.tileHoverBackgroundPadding)
+            } else {
+                markAppearanceOverride(Keys.tileHoverBackgroundPadding)
+            }
+        }
+    }
+
     /// Active-tile background, same surface as the hover background
     /// but painted under every running app tile, regardless of hover.
     /// Used together with the underline / dot / pill indicator for
@@ -1291,6 +1305,18 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
                 clearAppearanceOverride(Keys.tileActiveBackgroundCornerRadius)
             } else {
                 markAppearanceOverride(Keys.tileActiveBackgroundCornerRadius)
+            }
+        }
+    }
+
+    var tileActiveBackgroundPadding: CGFloat? {
+        didSet {
+            guard tileActiveBackgroundPadding != oldValue else { return }
+            persistOptionalDouble(tileActiveBackgroundPadding, forKey: Keys.tileActiveBackgroundPadding)
+            if tileActiveBackgroundPadding == nil {
+                clearAppearanceOverride(Keys.tileActiveBackgroundPadding)
+            } else {
+                markAppearanceOverride(Keys.tileActiveBackgroundPadding)
             }
         }
     }
@@ -2905,6 +2931,11 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
         return 0
     }
 
+    var effectiveTileHoverBackgroundPadding: CGFloat {
+        guard isAppearanceOverridden(Keys.tileHoverBackgroundPadding), let padding = tileHoverBackgroundPadding else { return 0 }
+        return max(0, padding)
+    }
+
     var effectiveTileActiveBackgroundColor: NSColor? {
         if isAppearanceOverridden(Keys.tileActiveBackgroundColor), let user = tileActiveBackgroundColor {
             return user.nsColor
@@ -2949,6 +2980,11 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
             return max(0, themed)
         }
         return 0
+    }
+
+    var effectiveTileActiveBackgroundPadding: CGFloat {
+        guard isAppearanceOverridden(Keys.tileActiveBackgroundPadding), let padding = tileActiveBackgroundPadding else { return 0 }
+        return max(0, padding)
     }
 
     var effectiveWindowCornerRadius: CGFloat {
@@ -3592,10 +3628,12 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
         static let tileHoverBackgroundImagePath = "docky.tileHoverBackgroundImagePath"
         static let tileHoverBackgroundOpacity = "docky.tileHoverBackgroundOpacity"
         static let tileHoverBackgroundCornerRadius = "docky.tileHoverBackgroundCornerRadius"
+        static let tileHoverBackgroundPadding = "docky.tileHoverBackgroundPadding"
         static let tileActiveBackgroundColor = "docky.tileActiveBackgroundColor"
         static let tileActiveBackgroundImagePath = "docky.tileActiveBackgroundImagePath"
         static let tileActiveBackgroundOpacity = "docky.tileActiveBackgroundOpacity"
         static let tileActiveBackgroundCornerRadius = "docky.tileActiveBackgroundCornerRadius"
+        static let tileActiveBackgroundPadding = "docky.tileActiveBackgroundPadding"
         static let widget1xContentPadding = "docky.widget1xContentPadding"
         static let widget1xCornerRadius = "docky.widget1xCornerRadius"
         static let widget2xContentPadding = "docky.widget2xContentPadding"
@@ -3849,10 +3887,12 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
         let storedTileHoverBackgroundImagePath = defaults.string(forKey: Keys.tileHoverBackgroundImagePath)
         let storedTileHoverBackgroundOpacity = defaults.object(forKey: Keys.tileHoverBackgroundOpacity) as? Double
         let storedTileHoverBackgroundCornerRadius = defaults.object(forKey: Keys.tileHoverBackgroundCornerRadius) as? Double
+        let storedTileHoverBackgroundPadding = defaults.object(forKey: Keys.tileHoverBackgroundPadding) as? Double
         let storedTileActiveBackgroundColor = defaults.data(forKey: Keys.tileActiveBackgroundColor)
         let storedTileActiveBackgroundImagePath = defaults.string(forKey: Keys.tileActiveBackgroundImagePath)
         let storedTileActiveBackgroundOpacity = defaults.object(forKey: Keys.tileActiveBackgroundOpacity) as? Double
         let storedTileActiveBackgroundCornerRadius = defaults.object(forKey: Keys.tileActiveBackgroundCornerRadius) as? Double
+        let storedTileActiveBackgroundPadding = defaults.object(forKey: Keys.tileActiveBackgroundPadding) as? Double
         let storedWidget1xContentPadding = defaults.object(forKey: Keys.widget1xContentPadding) as? Double
         let storedWidget1xCornerRadius = defaults.object(forKey: Keys.widget1xCornerRadius) as? Double
         let storedWidget2xContentPadding = defaults.object(forKey: Keys.widget2xContentPadding) as? Double
@@ -3981,10 +4021,12 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
         self.tileHoverBackgroundImagePath = storedTileHoverBackgroundImagePath
         self.tileHoverBackgroundOpacity = storedTileHoverBackgroundOpacity.map { CGFloat($0) }
         self.tileHoverBackgroundCornerRadius = storedTileHoverBackgroundCornerRadius.map { CGFloat($0) }
+        self.tileHoverBackgroundPadding = storedTileHoverBackgroundPadding.map { CGFloat($0) }
         self.tileActiveBackgroundColor = Self.decodeColor(from: storedTileActiveBackgroundColor)
         self.tileActiveBackgroundImagePath = storedTileActiveBackgroundImagePath
         self.tileActiveBackgroundOpacity = storedTileActiveBackgroundOpacity.map { CGFloat($0) }
         self.tileActiveBackgroundCornerRadius = storedTileActiveBackgroundCornerRadius.map { CGFloat($0) }
+        self.tileActiveBackgroundPadding = storedTileActiveBackgroundPadding.map { CGFloat($0) }
         self.widget1xContentPadding = storedWidget1xContentPadding.map { CGFloat($0) }
         self.widget1xCornerRadius = storedWidget1xCornerRadius.map { CGFloat($0) }
         self.widget2xContentPadding = storedWidget2xContentPadding.map { CGFloat($0) }
@@ -4235,12 +4277,14 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
         tileHoverBackgroundImagePath = nil
         tileHoverBackgroundOpacity = nil
         tileHoverBackgroundCornerRadius = nil
+        tileHoverBackgroundPadding = nil
 
         // Tile Active Background
         tileActiveBackgroundColor = nil
         tileActiveBackgroundImagePath = nil
         tileActiveBackgroundOpacity = nil
         tileActiveBackgroundCornerRadius = nil
+        tileActiveBackgroundPadding = nil
 
         // Per-span widget chrome overrides
         widget1xContentPadding = nil
@@ -4351,6 +4395,8 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
     }
 
     func resetToDefaults() {
+        tileHoverBackgroundPadding = nil
+        tileActiveBackgroundPadding = nil
         tileVerticalPadding = DefaultValues.tileVerticalPadding
         tileSpacing = DefaultValues.tileSpacing
         tileClipShape = DefaultValues.tileClipShape
