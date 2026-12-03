@@ -506,6 +506,7 @@ final class MainWindow: NSPanel {
             _ = preferences.effectiveWindowAxisSizing
             _ = preferences.windowPosition
             _ = preferences.windowDisplayTarget
+            _ = preferences.dividerSpacing
             _ = dockSettings.orientation
             _ = dockSettings.tileSize
             _ = dockSettings.largeSize
@@ -889,7 +890,8 @@ final class MainWindow: NSPanel {
             tileSize: baseTileSize,
             tileHeight: baseTileHeight,
             tileSpacing: preferences.effectiveTileSpacing,
-            position: position
+            position: position,
+            dividerSpacing: preferences.effectiveDividerSpacing
         )
         let alongAxisContentPadding = position.isVertical ? verticalContentPadding : horizontalContentPadding
         let layoutBounds = position.isVertical ? visibleBounds : screenBounds
@@ -920,6 +922,7 @@ final class MainWindow: NSPanel {
             tileHeight: baseTileHeight,
             tileSpacing: preferences.effectiveTileSpacing,
             position: position,
+            dividerSpacing: preferences.effectiveDividerSpacing,
             compactWidgets: compactsWidgetsForOverflow
         )
         let contentScale = overflowContentScale(
@@ -939,6 +942,7 @@ final class MainWindow: NSPanel {
             tileHeight: scaledTileHeight,
             tileSpacing: scaledTileSpacing,
             position: position,
+            dividerSpacing: preferences.effectiveDividerSpacing * contentScale,
             compactWidgets: compactsWidgetsForOverflow,
             edgePadding: TileContainerView.edgePadding * contentScale
         )

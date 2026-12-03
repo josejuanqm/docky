@@ -210,6 +210,15 @@ struct AppearanceSettingsView: View {
         .padding(.vertical, 4)
 
         sliderRow(
+            title: "Divider Spacing",
+            value: dividerSpacingBinding,
+            range: 1...128,
+            step: 1,
+            format: { "\(Int($0.rounded())) pt" },
+            description: "Controls the space each divider occupies along the dock. Smaller values bring neighboring tiles closer; Tile Spacing is added separately."
+        )
+
+        sliderRow(
             title: "Padding",
             value: $preferences.dividerPaddingFraction,
             range: 0...0.5,
@@ -1178,6 +1187,13 @@ struct AppearanceSettingsView: View {
                 guard let color = DockColor(nsColor: NSColor(newValue)) else { return }
                 preferences.iconShadowColor = color
             }
+        )
+    }
+
+    private var dividerSpacingBinding: Binding<CGFloat> {
+        Binding(
+            get: { preferences.effectiveDividerSpacing },
+            set: { preferences.dividerSpacing = $0 }
         )
     }
 

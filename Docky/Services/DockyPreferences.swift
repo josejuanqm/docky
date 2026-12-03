@@ -1072,6 +1072,7 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
         Keys.rightDividerImagePath,
         Keys.mirrorsLeftDividerOnRight,
         Keys.dividerPaddingFraction,
+        Keys.dividerSpacing,
         Keys.dividerImageScale,
         Keys.dividerOffset,
         Keys.dividerOpacity,
@@ -2209,6 +2210,20 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
         }
     }
 
+    /// Optional width reserved for a divider along the dock axis, in points.
+    /// Nil retains the original half-tile width.
+    var dividerSpacing: CGFloat? {
+        didSet {
+            guard dividerSpacing != oldValue else { return }
+            persistOptionalDouble(dividerSpacing, forKey: Keys.dividerSpacing)
+            if dividerSpacing == nil {
+                clearAppearanceOverride(Keys.dividerSpacing)
+            } else {
+                markAppearanceOverride(Keys.dividerSpacing)
+            }
+        }
+    }
+
     /// Scale multiplier applied to custom divider images.
     var dividerImageScale: CGFloat {
         didSet {
@@ -3261,6 +3276,13 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
         )
     }
 
+    var effectiveDividerSpacing: CGFloat {
+        guard isAppearanceOverridden(Keys.dividerSpacing), let spacing = dividerSpacing else {
+            return DockSettingsService.shared.displayTileSize * 0.5
+        }
+        return max(1, spacing)
+    }
+
     var effectiveDividerImageScale: CGFloat {
         appearanceOverride(
             Keys.dividerImageScale,
@@ -3699,6 +3721,7 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
         static let activeIndicatorOffset = "docky.activeIndicatorOffset"
         static let activeIndicatorScale = "docky.activeIndicatorScale"
         static let dividerPaddingFraction = "docky.dividerPaddingFraction"
+        static let dividerSpacing = "docky.dividerSpacing"
         static let dividerImageScale = "docky.dividerImageScale"
         static let dividerOffset = "docky.dividerOffset"
         static let dividerOpacity = "docky.dividerOpacity"
@@ -3957,6 +3980,7 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
         let storedActiveIndicatorOffset = defaults.object(forKey: Keys.activeIndicatorOffset) as? Double
         let storedActiveIndicatorScale = defaults.object(forKey: Keys.activeIndicatorScale) as? Double
         let storedDividerPaddingFraction = defaults.object(forKey: Keys.dividerPaddingFraction) as? Double
+        let storedDividerSpacing = defaults.object(forKey: Keys.dividerSpacing) as? Double
         let storedDividerImageScale = defaults.object(forKey: Keys.dividerImageScale) as? Double
         let storedDividerOffset = defaults.object(forKey: Keys.dividerOffset) as? Double
         let storedDividerOpacity = defaults.object(forKey: Keys.dividerOpacity) as? Double
@@ -4100,6 +4124,7 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
         self.activeIndicatorOffset = storedActiveIndicatorOffset.map { CGFloat($0) } ?? DefaultValues.activeIndicatorOffset
         self.activeIndicatorScale = max(0.25, storedActiveIndicatorScale.map { CGFloat($0) } ?? DefaultValues.activeIndicatorScale)
         self.dividerPaddingFraction = min(max(storedDividerPaddingFraction.map { CGFloat($0) } ?? DefaultValues.dividerPaddingFraction, 0), 0.5)
+        self.dividerSpacing = storedDividerSpacing.map { CGFloat($0) }
         self.dividerImageScale = max(0.25, storedDividerImageScale.map { CGFloat($0) } ?? DefaultValues.dividerImageScale)
         self.dividerOffset = storedDividerOffset.map { CGFloat($0) } ?? DefaultValues.dividerOffset
         self.dividerOpacity = min(max(storedDividerOpacity.map { CGFloat($0) } ?? DefaultValues.dividerOpacity, 0), 1)
@@ -4258,6 +4283,7 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
         rightDividerImagePath = DefaultValues.rightDividerImagePath
         mirrorsLeftDividerOnRight = DefaultValues.mirrorsLeftDividerOnRight
         dividerPaddingFraction = DefaultValues.dividerPaddingFraction
+        dividerSpacing = nil
         dividerOffset = DefaultValues.dividerOffset
         dividerImageScale = DefaultValues.dividerImageScale
         dividerOpacity = DefaultValues.dividerOpacity
@@ -4447,6 +4473,7 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
         activeIndicatorOffset = DefaultValues.activeIndicatorOffset
         activeIndicatorScale = DefaultValues.activeIndicatorScale
         dividerPaddingFraction = DefaultValues.dividerPaddingFraction
+        dividerSpacing = nil
         dividerImageScale = DefaultValues.dividerImageScale
         dividerOffset = DefaultValues.dividerOffset
         dividerOpacity = DefaultValues.dividerOpacity

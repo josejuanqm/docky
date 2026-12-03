@@ -267,6 +267,7 @@ struct TileContainerView: View {
                 tileHeight: tileHeight,
                 tileSpacing: effectiveTileSpacing,
                 position: position,
+                dividerSpacing: layout.scaled(preferences.effectiveDividerSpacing),
                 compactWidgets: layout.compactsWidgetsForOverflow
             )
             ZStack {
@@ -778,6 +779,7 @@ struct TileContainerView: View {
                 tileHeight: tileHeight,
                 tileSpacing: effectiveTileSpacing,
                 position: position,
+                dividerSpacing: layout.scaled(preferences.effectiveDividerSpacing),
                 compactWidgets: layout.compactsWidgetsForOverflow
             )
             return projected(size: size)
@@ -793,6 +795,7 @@ struct TileContainerView: View {
             tileHeight: tileHeight,
             tileSpacing: effectiveTileSpacing,
             position: position,
+            dividerSpacing: layout.scaled(preferences.effectiveDividerSpacing),
             compactWidgets: layout.compactsWidgetsForOverflow,
             edgePadding: 0
         )
@@ -926,6 +929,7 @@ struct TileContainerView: View {
         let spacing = effectiveTileSpacing
         let position = self.position
         let compactWidgets = layout.compactsWidgetsForOverflow
+        let dividerSpacing = layout.scaled(preferences.effectiveDividerSpacing)
         let projectedExtent: (CGSize) -> CGFloat = { size in
             position.isVertical ? size.height : size.width
         }
@@ -939,6 +943,7 @@ struct TileContainerView: View {
                     tileHeight: restTileHeight,
                     tileSpacing: spacing,
                     position: position,
+                    dividerSpacing: dividerSpacing,
                     compactWidgets: compactWidgets
                 )),
                 magnifies: shouldMagnify(tile)
@@ -967,6 +972,7 @@ struct TileContainerView: View {
                     tileHeight: iconSize + (restTileHeight - restIconSize),
                     tileSpacing: spacing,
                     position: position,
+                    dividerSpacing: dividerSpacing,
                     compactWidgets: compactWidgets
                 ))
             }
@@ -1010,6 +1016,7 @@ struct TileContainerView: View {
             restTileHeight: tileHeight,
             spacing: effectiveTileSpacing,
             position: position,
+            dividerSpacing: layout.scaled(preferences.effectiveDividerSpacing),
             compactWidgets: layout.compactsWidgetsForOverflow
         )
     }
@@ -1887,9 +1894,10 @@ struct TileContainerView: View {
         tileHeight: CGFloat,
         tileSpacing: CGFloat = 0,
         position: ResolvedDockWindowPosition,
+        dividerSpacing: CGFloat? = nil,
         compactWidgets: Bool = false
     ) -> CGSize {
-        let dividerExtent = tileSize * 0.5
+        let dividerExtent = max(1, dividerSpacing ?? tileSize * 0.5)
 
         return switch (position.isVertical, tile.content) {
         case (false, .divider):
@@ -1950,11 +1958,12 @@ struct TileContainerView: View {
         tileHeight: CGFloat,
         tileSpacing: CGFloat,
         position: ResolvedDockWindowPosition,
+        dividerSpacing: CGFloat? = nil,
         compactWidgets: Bool = false,
         edgePadding: CGFloat = Self.edgePadding
     ) -> CGSize {
         let sizes = tiles.map {
-            size(for: $0, tileSize: tileSize, tileHeight: tileHeight, tileSpacing: tileSpacing, position: position, compactWidgets: compactWidgets)
+            size(for: $0, tileSize: tileSize, tileHeight: tileHeight, tileSpacing: tileSpacing, position: position, dividerSpacing: dividerSpacing, compactWidgets: compactWidgets)
         }
         let spacings = max(0, CGFloat(tiles.count) - 1) * tileSpacing
 
@@ -2184,6 +2193,7 @@ private struct TileSizing: Equatable {
     let restTileHeight: CGFloat
     let spacing: CGFloat
     let position: ResolvedDockWindowPosition
+    let dividerSpacing: CGFloat
     let compactWidgets: Bool
 
     /// Padding stays constant while the icon grows, matching Apple's Dock
@@ -2196,6 +2206,7 @@ private struct TileSizing: Equatable {
             tileHeight: isMagnified ? iconSize + (restTileHeight - restIconSize) : restTileHeight,
             tileSpacing: spacing,
             position: position,
+            dividerSpacing: dividerSpacing,
             compactWidgets: compactWidgets
         )
     }
