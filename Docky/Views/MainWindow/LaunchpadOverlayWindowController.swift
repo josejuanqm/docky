@@ -13,19 +13,15 @@ final class LaunchpadOverlayWindowController: NSWindowController {
     private var isInterruptingMainWindow = false
     private let animationDuration: TimeInterval = 0.18
     private let preferences = DockyPreferences.shared
-    private var fixedScreen: NSScreen?
-    private var additionalScreenControllers: [UInt32: LaunchpadOverlayWindowController] = [:]
     /// The screen the launchpad is currently anchored to. Resolved at present
     /// time from the cursor location so the overlay always opens on the
     /// display the user is looking at.
     private weak var anchoredScreen: NSScreen?
 
-    init(mainWindow: MainWindow, screen: NSScreen? = nil) {
+    init(mainWindow: MainWindow) {
         self.mainWindow = mainWindow
-        self.fixedScreen = screen
 
         let overlayWindow = LaunchpadOverlayWindow()
-        if screen != nil { overlayWindow.isReleasedWhenClosed = false }
         let hostingController = NSHostingController(rootView: LaunchpadOverlayView())
         overlayWindow.contentViewController = hostingController
 
@@ -34,11 +30,9 @@ final class LaunchpadOverlayWindowController: NSWindowController {
         prepareOverlayWindow()
         observeOverlayPresentation()
         observeSpaceBehavior()
-        if screen == nil {
-            observeMainWindow()
-            observeAppActivation()
-            observeScreenConfiguration()
-        }
+        observeMainWindow()
+        observeAppActivation()
+        observeScreenConfiguration()
     }
 
     /// Cmd+Tab (and any other path that puts another app frontmost) takes
@@ -87,21 +81,14 @@ final class LaunchpadOverlayWindowController: NSWindowController {
     private func presentOverlay() {
         guard let window else { return }
 
-        anchoredScreen = fixedScreen ?? screenForCursor()
-        if fixedScreen == nil {
-            updateWallpaper(for: anchoredScreen)
-            synchronizeScreenControllers()
-        }
+        anchoredScreen = screenForCursor()
+        updateWallpaper(for: anchoredScreen)
         updateFrame()
-        if fixedScreen == nil { beginMainWindowInteraction() }
+        beginMainWindowInteraction()
         window.ignoresMouseEvents = false
-        if fixedScreen == nil {
-            window.makeKeyAndOrderFront(nil)
-        } else {
-            window.orderFront(nil)
-        }
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
         animateWindowAlpha(to: 1)
-        if fixedScreen == nil { NSApp.activate(ignoringOtherApps: true) }
     }
 
     private static func displayID(for screen: NSScreen) -> UInt32? {
@@ -109,12 +96,6 @@ final class LaunchpadOverlayWindowController: NSWindowController {
     }
 
     private func observeScreenConfiguration() {
-        observeChanges { [weak self] in
-            _ = DockyPreferences.shared.showsLaunchpadOnAllScreens
-            self?.synchronizeScreenControllers()
-        }
-        .store(in: &cancellables)
-
         NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
@@ -123,42 +104,9 @@ final class LaunchpadOverlayWindowController: NSWindowController {
                 self.anchoredScreen = NSScreen.screens.first { Self.displayID(for: $0) == anchoredID }
                     ?? self.screenForCursor()
                 self.updateFrame()
-                self.synchronizeScreenControllers()
+                self.updateWallpaper(for: self.anchoredScreen)
             }
             .store(in: &cancellables)
-    }
-
-    private func synchronizeScreenControllers() {
-        guard fixedScreen == nil, let mainWindow else { return }
-        let primaryID = anchoredScreen.flatMap(Self.displayID(for:))
-        let screens = preferences.showsLaunchpadOnAllScreens && LaunchpadOverlayService.shared.isPresented
-            ? NSScreen.screens.filter { Self.displayID(for: $0) != primaryID }
-            : []
-        let desiredIDs = Set(screens.compactMap(Self.displayID(for:)))
-        var removedKeyWindow = false
-        for id in Array(additionalScreenControllers.keys) where !desiredIDs.contains(id) {
-            if let controller = additionalScreenControllers.removeValue(forKey: id) {
-                removedKeyWindow = removedKeyWindow || controller.window?.isKeyWindow == true
-                controller.window?.close()
-            }
-        }
-        window?.title = preferences.showsLaunchpadOnAllScreens
-            ? "Launchpad — \(anchoredScreen?.localizedName ?? "")" : ""
-        for screen in screens {
-            guard let id = Self.displayID(for: screen) else { continue }
-            if let controller = additionalScreenControllers[id] {
-                controller.fixedScreen = screen
-                controller.window?.title = "Launchpad — \(screen.localizedName)"
-                controller.updateFrame()
-            } else {
-                let controller = LaunchpadOverlayWindowController(mainWindow: mainWindow, screen: screen)
-                controller.window?.title = "Launchpad — \(screen.localizedName)"
-                additionalScreenControllers[id] = controller
-            }
-        }
-        if removedKeyWindow, LaunchpadOverlayService.shared.isPresented {
-            window?.makeKeyAndOrderFront(nil)
-        }
     }
 
     private func screenForCursor() -> NSScreen? {
@@ -181,7 +129,7 @@ final class LaunchpadOverlayWindowController: NSWindowController {
 
             window.ignoresMouseEvents = true
             window.orderOut(nil)
-            if self.fixedScreen == nil { self.mainWindow?.makeKey() }
+            self.mainWindow?.makeKey()
         }
         endMainWindowInteraction()
     }
@@ -229,8 +177,7 @@ final class LaunchpadOverlayWindowController: NSWindowController {
 
     private func updateFrame() {
         guard let window else { return }
-        let screenFrame = fixedScreen?.frame
-            ?? anchoredScreen?.frame
+        let screenFrame = anchoredScreen?.frame
             ?? mainWindow?.screen?.frame
             ?? NSScreen.main?.frame
             ?? .zero
@@ -354,7 +301,7 @@ private struct LaunchpadOverlayView: View {
     /// one tile for `mergeDwellDuration`.
     @State private var pendingMergeHoverID: String?
     @State private var mergeDwellTask: Task<Void, Never>?
-    @FocusState private var isSearchFocused: Bool
+    @State private var isSearchFocused = false
     @FocusState private var isRenameFocused: Bool
 
     private static let launchpadGridCoordinateSpace = "launchpadGrid"
@@ -664,15 +611,18 @@ private struct LaunchpadOverlayView: View {
                 selectedFolderEntryID = expandedFolder?.apps.first.map { "app:\($0.bundleIdentifier)" }
             }
             .onAppear {
-                isSearchFocused = true
+                isSearchFocused = overlay.isPresented
                 synchronizeSelection()
             }
-            .onChange(of: overlay.isPresented) { isPresented in
+            // Reset before the controller presents its window, so a deferred
+            // SwiftUI update cannot erase the user's first typed character.
+            .onReceive(overlay.$isPresented) { isPresented in
                 if isPresented {
                     searchText = ""
                     isSearchFocused = true
                     synchronizeSelection()
                 } else {
+                    isSearchFocused = false
                     folderExtractionDrag = nil
                 }
             }
@@ -1594,11 +1544,8 @@ private struct LaunchpadOverlayView: View {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(.primary.opacity(0.7))
 
-            TextField("Search Applications", text: $searchText)
-                .textFieldStyle(.plain)
-                .font(.headline.weight(.regular))
-                .foregroundStyle(.primary.opacity(0.95))
-                .focused($isSearchFocused)
+            LaunchpadSearchField(text: $searchText, isFocused: $isSearchFocused)
+                .frame(maxWidth: .infinity)
 
             if !searchText.isEmpty {
                 Button {
@@ -1692,6 +1639,11 @@ private struct LaunchpadOverlayView: View {
             }
         }
 
+        // Composition keys belong to the search field's input method.
+        if let editor = event.window?.firstResponder as? NSTextView, editor.hasMarkedText() {
+            return false
+        }
+
         switch event.keyCode {
         case 53:
             // Esc closes the expanded folder first; only when nothing is
@@ -1745,7 +1697,8 @@ private struct LaunchpadOverlayView: View {
             moveSelection(toAbsoluteIndex: Int.max)
             return true
         default:
-            return false
+            guard expandedFolder == nil else { return false }
+            return LaunchpadSearchField.recoverFocus(for: event)
         }
     }
 
@@ -1763,7 +1716,7 @@ private struct LaunchpadOverlayView: View {
             selectedFolderEntryID = entry?.id
         } else {
             selectedEntryID = entry?.id
-            isSearchFocused = true
+            if overlay.isPresented { isSearchFocused = true }
         }
     }
 
@@ -1792,6 +1745,110 @@ private struct LaunchpadOverlayView: View {
     private func launch(_ app: AppTile) {
         overlay.dismiss()
         WorkspaceService.shared.activateOrOpen(bundleIdentifier: app.bundleIdentifier)
+    }
+}
+
+/// Use the actual AppKit first responder instead of a SwiftUI focus flag
+/// that can remain set while this persistent overlay window is hidden.
+private struct LaunchpadSearchField: NSViewRepresentable {
+    @Binding var text: String
+    @Binding var isFocused: Bool
+
+    func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
+
+    func makeNSView(context: Context) -> LaunchpadSearchTextField {
+        let field = LaunchpadSearchTextField()
+        field.placeholderString = String(localized: "Search Applications")
+        field.isBezeled = false
+        field.drawsBackground = false
+        field.isEditable = true
+        field.isSelectable = true
+        field.focusRingType = .none
+        field.font = .systemFont(ofSize: NSFont.preferredFont(forTextStyle: .headline).pointSize, weight: .regular)
+        field.textColor = .labelColor.withAlphaComponent(0.95)
+        field.usesSingleLineMode = true
+        field.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        field.delegate = context.coordinator
+        return field
+    }
+
+    func updateNSView(_ field: LaunchpadSearchTextField, context: Context) {
+        context.coordinator.parent = self
+        if field.stringValue != text { field.stringValue = text }
+        field.wantsSearchFocus = isFocused
+        field.focusIfRequested()
+    }
+
+    /// Hand the original event to the field editor once, preserving keyboard
+    /// layouts, dead keys, and input methods instead of appending characters.
+    static func recoverFocus(for event: NSEvent) -> Bool {
+        guard let window = event.window,
+              event.modifierFlags.intersection([.command, .control]).isEmpty,
+              !event.modifierFlags.contains(.function) || event.keyCode == 51 || event.keyCode == 117,
+              let characters = event.characters,
+              event.keyCode == 51 || event.keyCode == 117
+                || (!characters.isEmpty && characters.unicodeScalars.allSatisfy { !CharacterSet.controlCharacters.contains($0) })
+                || (characters.isEmpty && event.modifierFlags.contains(.option)) else { return false }
+        if let editor = window.firstResponder as? NSTextView, editor.isFieldEditor { return false }
+        func findSearchField(in view: NSView) -> LaunchpadSearchTextField? {
+            if let field = view as? LaunchpadSearchTextField { return field }
+            return view.subviews.lazy.compactMap { findSearchField(in: $0) }.first
+        }
+        guard let contentView = window.contentView,
+              let field = findSearchField(in: contentView),
+              let editor = field.focusSearch() else { return false }
+        editor.interpretKeyEvents([event])
+        return true
+    }
+
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        var parent: LaunchpadSearchField
+        init(parent: LaunchpadSearchField) { self.parent = parent }
+        func controlTextDidChange(_ notification: Notification) {
+            guard let field = notification.object as? NSTextField, parent.text != field.stringValue else { return }
+            parent.text = field.stringValue
+        }
+        func controlTextDidBeginEditing(_ notification: Notification) {
+            if !parent.isFocused { parent.isFocused = true }
+        }
+        func controlTextDidEndEditing(_ notification: Notification) {
+            if parent.isFocused { parent.isFocused = false }
+        }
+    }
+}
+
+private final class LaunchpadSearchTextField: NSTextField {
+    var wantsSearchFocus = false
+    private var keyWindowObserver: NSObjectProtocol?
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let keyWindowObserver { NotificationCenter.default.removeObserver(keyWindowObserver) }
+        keyWindowObserver = nil
+        guard let window else { return }
+        window.initialFirstResponder = self
+        keyWindowObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.focusIfRequested() }
+        }
+        focusIfRequested()
+    }
+
+    func focusIfRequested() {
+        guard wantsSearchFocus, currentEditor() == nil else { return }
+        _ = focusSearch()
+    }
+
+    func focusSearch() -> NSTextView? {
+        guard let window, window.isVisible, window.isKeyWindow,
+              window.makeFirstResponder(self), let editor = currentEditor() as? NSTextView else { return nil }
+        editor.setSelectedRange(NSRange(location: editor.string.utf16.count, length: 0))
+        return editor
+    }
+
+    deinit {
+        if let keyWindowObserver { NotificationCenter.default.removeObserver(keyWindowObserver) }
     }
 }
 
