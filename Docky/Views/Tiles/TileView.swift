@@ -2479,7 +2479,7 @@ private struct TileTooltipPopoverPresenter: NSViewRepresentable {
         coordinator.close()
     }
 
-    final class Coordinator {
+    final class Coordinator: NSObject, NSPopoverDelegate {
         private let hostingController = NSHostingController(rootView: TileTooltipView(title: ""))
         private let popover = NSPopover()
         private var preferredEdge: NSRectEdge
@@ -2488,10 +2488,12 @@ private struct TileTooltipPopoverPresenter: NSViewRepresentable {
         init(title: String, preferredEdge: NSRectEdge) {
             self.preferredEdge = preferredEdge
             self.currentTitle = title
+            super.init()
             hostingController.rootView = TileTooltipView(title: title)
             popover.contentViewController = hostingController
             popover.animates = false
             popover.behavior = .applicationDefined
+            popover.delegate = self
             updateContentSize()
         }
 
@@ -2512,13 +2514,27 @@ private struct TileTooltipPopoverPresenter: NSViewRepresentable {
         }
 
         func show(relativeTo view: NSView) {
-            guard view.window != nil else { return }
-            let anchorRect = anchorRect(in: view.bounds)
+            guard let positioningView = view.window?.contentView else { return }
+            // Use the entire tile as an exclusion rect, in the window's
+            // coordinates. A one-point anchor lets AppKit place the bubble
+            // over the icon when it chooses an alternative edge.
+            let anchorRect = view.convert(view.bounds, to: positioningView)
+            guard !anchorRect.isEmpty else { return }
+            let edge = positioningEdge(isFlipped: positioningView.isFlipped)
             if popover.isShown {
-                popover.positioningRect = anchorRect
+                if popover.positioningRect != anchorRect {
+                    popover.positioningRect = anchorRect
+                }
             } else {
-                popover.show(relativeTo: anchorRect, of: view, preferredEdge: preferredEdge)
+                popover.show(relativeTo: anchorRect, of: positioningView, preferredEdge: edge)
             }
+        }
+
+        func popoverDidShow(_ notification: Notification) {
+            // SwiftUI's allowsHitTesting only covers the anchor view. The
+            // separate popover window must also pass mouse events through,
+            // or it repeatedly steals hover from the tile underneath it.
+            hostingController.view.window?.ignoresMouseEvents = true
         }
 
         func close() {
@@ -2540,18 +2556,15 @@ private struct TileTooltipPopoverPresenter: NSViewRepresentable {
             popover.contentSize = size
         }
 
-        private func anchorRect(in bounds: NSRect) -> NSRect {
-            switch preferredEdge {
-            case .minX:
-                NSRect(x: bounds.minX, y: bounds.midY - 0.5, width: 1, height: 1)
-            case .maxX:
-                NSRect(x: bounds.maxX - 1, y: bounds.midY - 0.5, width: 1, height: 1)
+        private func positioningEdge(isFlipped: Bool) -> NSRectEdge {
+            guard isFlipped else { return preferredEdge }
+            return switch preferredEdge {
             case .minY:
-                NSRect(x: bounds.midX - 0.5, y: bounds.minY, width: 1, height: 1)
+                .maxY
             case .maxY:
-                NSRect(x: bounds.midX - 0.5, y: bounds.maxY - 1, width: 1, height: 1)
-            @unknown default:
-                NSRect(x: bounds.midX - 0.5, y: bounds.maxY - 1, width: 1, height: 1)
+                .minY
+            default:
+                preferredEdge
             }
         }
     }
