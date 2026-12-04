@@ -618,6 +618,8 @@ private struct LaunchpadOverlayView: View {
             // SwiftUI update cannot erase the user's first typed character.
             .onReceive(overlay.$isPresented) { isPresented in
                 if isPresented {
+                    expandedFolderID = nil
+                    cancelExpandedFolderRename()
                     searchText = ""
                     isSearchFocused = true
                     synchronizeSelection()
