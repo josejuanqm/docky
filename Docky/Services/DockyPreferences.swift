@@ -444,6 +444,7 @@ enum DockWindowPosition: String, CaseIterable, Identifiable {
 enum DockWindowDisplayTarget: String, CaseIterable, Identifiable {
     case primaryDisplay
     case displayContainingPointer
+    case allDisplays
 
     var id: String { rawValue }
 
@@ -451,6 +452,7 @@ enum DockWindowDisplayTarget: String, CaseIterable, Identifiable {
         switch self {
         case .primaryDisplay: String(localized: "Primary Display")
         case .displayContainingPointer: String(localized: "Display With Pointer")
+        case .allDisplays: String(localized: "All Displays")
         }
     }
 }
@@ -1032,10 +1034,12 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
         Keys.tileHoverBackgroundImagePath,
         Keys.tileHoverBackgroundOpacity,
         Keys.tileHoverBackgroundCornerRadius,
+        Keys.tileHoverBackgroundPadding,
         Keys.tileActiveBackgroundColor,
         Keys.tileActiveBackgroundImagePath,
         Keys.tileActiveBackgroundOpacity,
         Keys.tileActiveBackgroundCornerRadius,
+        Keys.tileActiveBackgroundPadding,
         Keys.widget1xContentPadding,
         Keys.widget1xCornerRadius,
         Keys.widget2xContentPadding,
@@ -1068,6 +1072,7 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
         Keys.rightDividerImagePath,
         Keys.mirrorsLeftDividerOnRight,
         Keys.dividerPaddingFraction,
+        Keys.dividerSpacing,
         Keys.dividerImageScale,
         Keys.dividerOffset,
         Keys.dividerOpacity,
@@ -1240,6 +1245,18 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
         }
     }
 
+    var tileHoverBackgroundPadding: CGFloat? {
+        didSet {
+            guard tileHoverBackgroundPadding != oldValue else { return }
+            persistOptionalDouble(tileHoverBackgroundPadding, forKey: Keys.tileHoverBackgroundPadding)
+            if tileHoverBackgroundPadding == nil {
+                clearAppearanceOverride(Keys.tileHoverBackgroundPadding)
+            } else {
+                markAppearanceOverride(Keys.tileHoverBackgroundPadding)
+            }
+        }
+    }
+
     /// Active-tile background, same surface as the hover background
     /// but painted under every running app tile, regardless of hover.
     /// Used together with the underline / dot / pill indicator for
@@ -1289,6 +1306,18 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
                 clearAppearanceOverride(Keys.tileActiveBackgroundCornerRadius)
             } else {
                 markAppearanceOverride(Keys.tileActiveBackgroundCornerRadius)
+            }
+        }
+    }
+
+    var tileActiveBackgroundPadding: CGFloat? {
+        didSet {
+            guard tileActiveBackgroundPadding != oldValue else { return }
+            persistOptionalDouble(tileActiveBackgroundPadding, forKey: Keys.tileActiveBackgroundPadding)
+            if tileActiveBackgroundPadding == nil {
+                clearAppearanceOverride(Keys.tileActiveBackgroundPadding)
+            } else {
+                markAppearanceOverride(Keys.tileActiveBackgroundPadding)
             }
         }
     }
@@ -1821,6 +1850,31 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
         }
     }
 
+    var autoQuitsApps: Bool {
+        didSet {
+            guard autoQuitsApps != oldValue else { return }
+            defaults.set(autoQuitsApps, forKey: Keys.autoQuitsApps)
+        }
+    }
+
+    var autoQuitBundleIdentifiers: [String] {
+        didSet {
+            guard autoQuitBundleIdentifiers != oldValue else { return }
+            defaults.set(autoQuitBundleIdentifiers, forKey: Keys.autoQuitBundleIdentifiers)
+        }
+    }
+
+    var autoQuitDelay: TimeInterval {
+        didSet {
+            let clamped = autoQuitDelay.isFinite ? min(10, max(0.5, autoQuitDelay)) : 2
+            if autoQuitDelay != clamped {
+                autoQuitDelay = clamped
+            }
+            guard autoQuitDelay != oldValue else { return }
+            defaults.set(autoQuitDelay, forKey: Keys.autoQuitDelay)
+        }
+    }
+
     /// Dwell time the pointer must spend at the screen edge before Docky
     /// reveals while a fullscreen app is on the target screen. Mirrors the
     /// macOS Dock's intent-gating behavior in fullscreen.
@@ -2178,6 +2232,20 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
             guard dividerPaddingFraction != oldValue else { return }
             defaults.set(dividerPaddingFraction, forKey: Keys.dividerPaddingFraction)
             markAppearanceOverride(Keys.dividerPaddingFraction)
+        }
+    }
+
+    /// Optional width reserved for a divider along the dock axis, in points.
+    /// Nil retains the original half-tile width.
+    var dividerSpacing: CGFloat? {
+        didSet {
+            guard dividerSpacing != oldValue else { return }
+            persistOptionalDouble(dividerSpacing, forKey: Keys.dividerSpacing)
+            if dividerSpacing == nil {
+                clearAppearanceOverride(Keys.dividerSpacing)
+            } else {
+                markAppearanceOverride(Keys.dividerSpacing)
+            }
         }
     }
 
@@ -2577,6 +2645,14 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
         }
     }
 
+    /// Optional global four-finger pinch on a multitouch trackpad.
+    var enablesLaunchpadPinchGesture: Bool {
+        didSet {
+            guard enablesLaunchpadPinchGesture != oldValue else { return }
+            defaults.set(enablesLaunchpadPinchGesture, forKey: Keys.enablesLaunchpadPinchGesture)
+        }
+    }
+
     /// Global shortcut that toggles Docky's Launchpad overlay.
     var launchpadShortcut: KeyboardShortcut {
         didSet {
@@ -2895,6 +2971,11 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
         return 0
     }
 
+    var effectiveTileHoverBackgroundPadding: CGFloat {
+        guard isAppearanceOverridden(Keys.tileHoverBackgroundPadding), let padding = tileHoverBackgroundPadding else { return 0 }
+        return max(0, padding)
+    }
+
     var effectiveTileActiveBackgroundColor: NSColor? {
         if isAppearanceOverridden(Keys.tileActiveBackgroundColor), let user = tileActiveBackgroundColor {
             return user.nsColor
@@ -2939,6 +3020,11 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
             return max(0, themed)
         }
         return 0
+    }
+
+    var effectiveTileActiveBackgroundPadding: CGFloat {
+        guard isAppearanceOverridden(Keys.tileActiveBackgroundPadding), let padding = tileActiveBackgroundPadding else { return 0 }
+        return max(0, padding)
     }
 
     var effectiveWindowCornerRadius: CGFloat {
@@ -3213,6 +3299,13 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
             raw: dividerPaddingFraction,
             themed: ThemeManager.shared.activeManifest?.appearance.indicators?.divider?.paddingFraction
         )
+    }
+
+    var effectiveDividerSpacing: CGFloat {
+        guard isAppearanceOverridden(Keys.dividerSpacing), let spacing = dividerSpacing else {
+            return DockSettingsService.shared.displayTileSize * 0.5
+        }
+        return max(1, spacing)
     }
 
     var effectiveDividerImageScale: CGFloat {
@@ -3582,10 +3675,12 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
         static let tileHoverBackgroundImagePath = "docky.tileHoverBackgroundImagePath"
         static let tileHoverBackgroundOpacity = "docky.tileHoverBackgroundOpacity"
         static let tileHoverBackgroundCornerRadius = "docky.tileHoverBackgroundCornerRadius"
+        static let tileHoverBackgroundPadding = "docky.tileHoverBackgroundPadding"
         static let tileActiveBackgroundColor = "docky.tileActiveBackgroundColor"
         static let tileActiveBackgroundImagePath = "docky.tileActiveBackgroundImagePath"
         static let tileActiveBackgroundOpacity = "docky.tileActiveBackgroundOpacity"
         static let tileActiveBackgroundCornerRadius = "docky.tileActiveBackgroundCornerRadius"
+        static let tileActiveBackgroundPadding = "docky.tileActiveBackgroundPadding"
         static let widget1xContentPadding = "docky.widget1xContentPadding"
         static let widget1xCornerRadius = "docky.widget1xCornerRadius"
         static let widget2xContentPadding = "docky.widget2xContentPadding"
@@ -3625,6 +3720,9 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
         static let windowPreviewHoverDelay = "docky.windowPreviewHoverDelay"
         static let windowPreviewLayout = "docky.windowPreviewLayout"
         static let maximizedWindowBehavior = "docky.maximizedWindowBehavior"
+        static let autoQuitsApps = "docky.autoQuitsApps"
+        static let autoQuitBundleIdentifiers = "docky.autoQuitBundleIdentifiers"
+        static let autoQuitDelay = "docky.autoQuitDelay"
         static let hidesSystemDock = "docky.hidesSystemDock"
         static let overflowBehavior = "docky.overflowBehavior"
         static let windowAxisSizing = "docky.windowAxisSizing"
@@ -3651,6 +3749,7 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
         static let activeIndicatorOffset = "docky.activeIndicatorOffset"
         static let activeIndicatorScale = "docky.activeIndicatorScale"
         static let dividerPaddingFraction = "docky.dividerPaddingFraction"
+        static let dividerSpacing = "docky.dividerSpacing"
         static let dividerImageScale = "docky.dividerImageScale"
         static let dividerOffset = "docky.dividerOffset"
         static let dividerOpacity = "docky.dividerOpacity"
@@ -3685,6 +3784,7 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
         static let launchpadBackgroundBlursImage = "docky.launchpadBackgroundBlursImage"
         static let launchpadLayoutAxis = "docky.launchpadLayoutAxis"
         static let launchpadSortMode = "docky.launchpadSortMode"
+        static let enablesLaunchpadPinchGesture = "docky.enablesLaunchpadPinchGesture"
         static let launchpadShortcut = "docky.launchpadShortcut"
         static let enablesWindowSwitcher = "docky.enablesWindowSwitcher"
         static let includesMinimizedWindows = "docky.includesMinimizedWindows"
@@ -3739,6 +3839,9 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
         static let windowPreviewHoverDelay: TimeInterval = 1.0
         static let windowPreviewLayout: WindowSwitcherLayout = .auto
         static let maximizedWindowBehavior: MaximizedWindowBehavior = .ignore
+        static let autoQuitsApps = false
+        static let autoQuitBundleIdentifiers: [String] = []
+        static let autoQuitDelay: TimeInterval = 2
         static let hidesSystemDock = true
         static let overflowBehavior: DockOverflowBehavior = .rescale
         static let windowAxisSizing: DockWindowAxisSizing = .fitContent
@@ -3807,6 +3910,7 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
         static let launchpadBackgroundBlursImage = true
         static let launchpadLayoutAxis: LaunchpadLayoutAxis = .defaultForCurrentOS
         static let launchpadSortMode: LaunchpadSortMode = .manual
+        static let enablesLaunchpadPinchGesture = false
         static let launchpadShortcut = KeyboardShortcut.empty
         static let enablesWindowSwitcher = true
         static let includesMinimizedWindows = true
@@ -3837,10 +3941,12 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
         let storedTileHoverBackgroundImagePath = defaults.string(forKey: Keys.tileHoverBackgroundImagePath)
         let storedTileHoverBackgroundOpacity = defaults.object(forKey: Keys.tileHoverBackgroundOpacity) as? Double
         let storedTileHoverBackgroundCornerRadius = defaults.object(forKey: Keys.tileHoverBackgroundCornerRadius) as? Double
+        let storedTileHoverBackgroundPadding = defaults.object(forKey: Keys.tileHoverBackgroundPadding) as? Double
         let storedTileActiveBackgroundColor = defaults.data(forKey: Keys.tileActiveBackgroundColor)
         let storedTileActiveBackgroundImagePath = defaults.string(forKey: Keys.tileActiveBackgroundImagePath)
         let storedTileActiveBackgroundOpacity = defaults.object(forKey: Keys.tileActiveBackgroundOpacity) as? Double
         let storedTileActiveBackgroundCornerRadius = defaults.object(forKey: Keys.tileActiveBackgroundCornerRadius) as? Double
+        let storedTileActiveBackgroundPadding = defaults.object(forKey: Keys.tileActiveBackgroundPadding) as? Double
         let storedWidget1xContentPadding = defaults.object(forKey: Keys.widget1xContentPadding) as? Double
         let storedWidget1xCornerRadius = defaults.object(forKey: Keys.widget1xCornerRadius) as? Double
         let storedWidget2xContentPadding = defaults.object(forKey: Keys.widget2xContentPadding) as? Double
@@ -3880,6 +3986,7 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
         let storedWindowPreviewHoverDelay = defaults.object(forKey: Keys.windowPreviewHoverDelay) as? Double
         let storedWindowPreviewLayout = defaults.string(forKey: Keys.windowPreviewLayout)
         let storedMaximizedWindowBehavior = defaults.string(forKey: Keys.maximizedWindowBehavior)
+        let storedAutoQuitDelay = defaults.object(forKey: Keys.autoQuitDelay) as? Double
         let storedHidesSystemDock = defaults.object(forKey: Keys.hidesSystemDock) as? Bool
         let storedOverflowBehavior = defaults.string(forKey: Keys.overflowBehavior)
         let storedWindowAxisSizing = defaults.string(forKey: Keys.windowAxisSizing)
@@ -3905,6 +4012,7 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
         let storedActiveIndicatorOffset = defaults.object(forKey: Keys.activeIndicatorOffset) as? Double
         let storedActiveIndicatorScale = defaults.object(forKey: Keys.activeIndicatorScale) as? Double
         let storedDividerPaddingFraction = defaults.object(forKey: Keys.dividerPaddingFraction) as? Double
+        let storedDividerSpacing = defaults.object(forKey: Keys.dividerSpacing) as? Double
         let storedDividerImageScale = defaults.object(forKey: Keys.dividerImageScale) as? Double
         let storedDividerOffset = defaults.object(forKey: Keys.dividerOffset) as? Double
         let storedDividerOpacity = defaults.object(forKey: Keys.dividerOpacity) as? Double
@@ -3939,6 +4047,7 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
         let storedLaunchpadBackgroundBlursImage = defaults.object(forKey: Keys.launchpadBackgroundBlursImage) as? Bool
         let storedLaunchpadLayoutAxis = defaults.string(forKey: Keys.launchpadLayoutAxis)
         let storedLaunchpadSortMode = defaults.string(forKey: Keys.launchpadSortMode)
+        let storedEnablesLaunchpadPinchGesture = defaults.object(forKey: Keys.enablesLaunchpadPinchGesture) as? Bool
         let storedLaunchpadShortcut = defaults.data(forKey: Keys.launchpadShortcut)
         let storedEnablesWindowSwitcher = defaults.object(forKey: Keys.enablesWindowSwitcher) as? Bool
         let storedIncludesMinimizedWindows = defaults.object(forKey: Keys.includesMinimizedWindows) as? Bool
@@ -3968,10 +4077,12 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
         self.tileHoverBackgroundImagePath = storedTileHoverBackgroundImagePath
         self.tileHoverBackgroundOpacity = storedTileHoverBackgroundOpacity.map { CGFloat($0) }
         self.tileHoverBackgroundCornerRadius = storedTileHoverBackgroundCornerRadius.map { CGFloat($0) }
+        self.tileHoverBackgroundPadding = storedTileHoverBackgroundPadding.map { CGFloat($0) }
         self.tileActiveBackgroundColor = Self.decodeColor(from: storedTileActiveBackgroundColor)
         self.tileActiveBackgroundImagePath = storedTileActiveBackgroundImagePath
         self.tileActiveBackgroundOpacity = storedTileActiveBackgroundOpacity.map { CGFloat($0) }
         self.tileActiveBackgroundCornerRadius = storedTileActiveBackgroundCornerRadius.map { CGFloat($0) }
+        self.tileActiveBackgroundPadding = storedTileActiveBackgroundPadding.map { CGFloat($0) }
         self.widget1xContentPadding = storedWidget1xContentPadding.map { CGFloat($0) }
         self.widget1xCornerRadius = storedWidget1xCornerRadius.map { CGFloat($0) }
         self.widget2xContentPadding = storedWidget2xContentPadding.map { CGFloat($0) }
@@ -4015,6 +4126,9 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
         self.windowPreviewHoverDelay = max(storedWindowPreviewHoverDelay ?? DefaultValues.windowPreviewHoverDelay, 0)
         self.windowPreviewLayout = storedWindowPreviewLayout.flatMap(WindowSwitcherLayout.init(rawValue:)) ?? DefaultValues.windowPreviewLayout
         self.maximizedWindowBehavior = (storedMaximizedWindowBehavior.flatMap(MaximizedWindowBehavior.init(rawValue:)) ?? DefaultValues.maximizedWindowBehavior)
+        self.autoQuitsApps = defaults.object(forKey: Keys.autoQuitsApps) as? Bool ?? DefaultValues.autoQuitsApps
+        self.autoQuitBundleIdentifiers = Self.normalizedBundleIdentifiers(defaults.stringArray(forKey: Keys.autoQuitBundleIdentifiers) ?? DefaultValues.autoQuitBundleIdentifiers)
+        self.autoQuitDelay = storedAutoQuitDelay.flatMap { $0.isFinite ? min(10, max(0.5, $0)) : nil } ?? DefaultValues.autoQuitDelay
         self.hidesSystemDock = storedHidesSystemDock ?? DefaultValues.hidesSystemDock
         self.overflowBehavior = (storedOverflowBehavior.flatMap(DockOverflowBehavior.init(rawValue:)) ?? DefaultValues.overflowBehavior)
         self.windowAxisSizing = (storedWindowAxisSizing.flatMap(DockWindowAxisSizing.init(rawValue:)) ?? DefaultValues.windowAxisSizing)
@@ -4045,6 +4159,7 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
         self.activeIndicatorOffset = storedActiveIndicatorOffset.map { CGFloat($0) } ?? DefaultValues.activeIndicatorOffset
         self.activeIndicatorScale = max(0.25, storedActiveIndicatorScale.map { CGFloat($0) } ?? DefaultValues.activeIndicatorScale)
         self.dividerPaddingFraction = min(max(storedDividerPaddingFraction.map { CGFloat($0) } ?? DefaultValues.dividerPaddingFraction, 0), 0.5)
+        self.dividerSpacing = storedDividerSpacing.map { CGFloat($0) }
         self.dividerImageScale = max(0.25, storedDividerImageScale.map { CGFloat($0) } ?? DefaultValues.dividerImageScale)
         self.dividerOffset = storedDividerOffset.map { CGFloat($0) } ?? DefaultValues.dividerOffset
         self.dividerOpacity = min(max(storedDividerOpacity.map { CGFloat($0) } ?? DefaultValues.dividerOpacity, 0), 1)
@@ -4111,6 +4226,7 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
         self.launchpadSortMode = storedLaunchpadSortMode
             .flatMap(LaunchpadSortMode.init(rawValue:))
             ?? DefaultValues.launchpadSortMode
+        self.enablesLaunchpadPinchGesture = storedEnablesLaunchpadPinchGesture ?? DefaultValues.enablesLaunchpadPinchGesture
         self.launchpadShortcut = Self.decodeKeyboardShortcut(from: storedLaunchpadShortcut) ?? DefaultValues.launchpadShortcut
         self.enablesWindowSwitcher = storedEnablesWindowSwitcher ?? DefaultValues.enablesWindowSwitcher
         self.includesMinimizedWindows = storedIncludesMinimizedWindows ?? DefaultValues.includesMinimizedWindows
@@ -4202,6 +4318,7 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
         rightDividerImagePath = DefaultValues.rightDividerImagePath
         mirrorsLeftDividerOnRight = DefaultValues.mirrorsLeftDividerOnRight
         dividerPaddingFraction = DefaultValues.dividerPaddingFraction
+        dividerSpacing = nil
         dividerOffset = DefaultValues.dividerOffset
         dividerImageScale = DefaultValues.dividerImageScale
         dividerOpacity = DefaultValues.dividerOpacity
@@ -4221,12 +4338,14 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
         tileHoverBackgroundImagePath = nil
         tileHoverBackgroundOpacity = nil
         tileHoverBackgroundCornerRadius = nil
+        tileHoverBackgroundPadding = nil
 
         // Tile Active Background
         tileActiveBackgroundColor = nil
         tileActiveBackgroundImagePath = nil
         tileActiveBackgroundOpacity = nil
         tileActiveBackgroundCornerRadius = nil
+        tileActiveBackgroundPadding = nil
 
         // Per-span widget chrome overrides
         widget1xContentPadding = nil
@@ -4279,6 +4398,9 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
     /// pinned tiles, and feature-specific surfaces (Launchpad / Window
     /// Manager / Actions) untouched. Mirrors `resetAppearanceToDefaults`.
     func resetBehaviorToDefaults() {
+        autoQuitsApps = DefaultValues.autoQuitsApps
+        autoQuitBundleIdentifiers = DefaultValues.autoQuitBundleIdentifiers
+        autoQuitDelay = DefaultValues.autoQuitDelay
         // Placement
         windowPosition = DefaultValues.windowPosition
         windowDisplayTarget = DefaultValues.windowDisplayTarget
@@ -4337,6 +4459,11 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
     }
 
     func resetToDefaults() {
+        autoQuitsApps = DefaultValues.autoQuitsApps
+        autoQuitBundleIdentifiers = DefaultValues.autoQuitBundleIdentifiers
+        autoQuitDelay = DefaultValues.autoQuitDelay
+        tileHoverBackgroundPadding = nil
+        tileActiveBackgroundPadding = nil
         tileVerticalPadding = DefaultValues.tileVerticalPadding
         tileSpacing = DefaultValues.tileSpacing
         tileClipShape = DefaultValues.tileClipShape
@@ -4387,6 +4514,7 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
         activeIndicatorOffset = DefaultValues.activeIndicatorOffset
         activeIndicatorScale = DefaultValues.activeIndicatorScale
         dividerPaddingFraction = DefaultValues.dividerPaddingFraction
+        dividerSpacing = nil
         dividerImageScale = DefaultValues.dividerImageScale
         dividerOffset = DefaultValues.dividerOffset
         dividerOpacity = DefaultValues.dividerOpacity
@@ -4409,6 +4537,7 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
         launchpadOverlayTransparency = DefaultValues.launchpadOverlayTransparency
         launchpadGridColumnCount = DefaultValues.launchpadGridColumnCount
         launchpadGridRowCount = DefaultValues.launchpadGridRowCount
+        enablesLaunchpadPinchGesture = DefaultValues.enablesLaunchpadPinchGesture
         launchpadShortcut = DefaultValues.launchpadShortcut
         enablesWindowSwitcher = DefaultValues.enablesWindowSwitcher
         includesMinimizedWindows = DefaultValues.includesMinimizedWindows

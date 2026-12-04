@@ -210,6 +210,15 @@ struct AppearanceSettingsView: View {
         .padding(.vertical, 4)
 
         sliderRow(
+            title: "Divider Spacing",
+            value: dividerSpacingBinding,
+            range: 1...128,
+            step: 1,
+            format: { "\(Int($0.rounded())) pt" },
+            description: "Controls the space each divider occupies along the dock. Smaller values bring neighboring tiles closer; Tile Spacing is added separately."
+        )
+
+        sliderRow(
             title: "Padding",
             value: $preferences.dividerPaddingFraction,
             range: 0...0.5,
@@ -484,6 +493,18 @@ struct AppearanceSettingsView: View {
                 .disabled(!hasHoverBackgroundSource)
 
                 HStack {
+                    Text("Background Padding")
+                    Slider(value: hoverBackgroundPaddingBinding, in: 0...16, step: 1) {
+                        Text("Hover Background Padding")
+                    }
+                    .labelsHidden()
+                    Text("\(Int(preferences.effectiveTileHoverBackgroundPadding)) pt")
+                        .foregroundStyle(.secondary)
+                        .frame(width: 56, alignment: .trailing)
+                }
+                .disabled(!hasHoverBackgroundSource)
+
+                HStack {
                     Text("Background Corner Radius")
                     Slider(value: hoverBackgroundCornerRadiusBinding, in: 0...32, step: 1) {
                         Text("Hover Background Corner Radius")
@@ -555,6 +576,18 @@ struct AppearanceSettingsView: View {
                     }
                     .labelsHidden()
                     Text("\(Int((preferences.effectiveTileActiveBackgroundOpacity * 100).rounded()))%")
+                        .foregroundStyle(.secondary)
+                        .frame(width: 56, alignment: .trailing)
+                }
+                .disabled(!hasActiveBackgroundSource)
+
+                HStack {
+                    Text("Background Padding")
+                    Slider(value: activeBackgroundPaddingBinding, in: 0...16, step: 1) {
+                        Text("Active Background Padding")
+                    }
+                    .labelsHidden()
+                    Text("\(Int(preferences.effectiveTileActiveBackgroundPadding)) pt")
                         .foregroundStyle(.secondary)
                         .frame(width: 56, alignment: .trailing)
                 }
@@ -1157,6 +1190,13 @@ struct AppearanceSettingsView: View {
         )
     }
 
+    private var dividerSpacingBinding: Binding<CGFloat> {
+        Binding(
+            get: { preferences.effectiveDividerSpacing },
+            set: { preferences.dividerSpacing = $0 }
+        )
+    }
+
     private var usesCustomDividerColorBinding: Binding<Bool> {
         Binding(
             get: { preferences.effectiveDividerColor != nil },
@@ -1302,6 +1342,13 @@ struct AppearanceSettingsView: View {
         )
     }
 
+    private var activeBackgroundPaddingBinding: Binding<Double> {
+        Binding(
+            get: { Double(preferences.effectiveTileActiveBackgroundPadding) },
+            set: { preferences.tileActiveBackgroundPadding = CGFloat($0) }
+        )
+    }
+
     private func chooseTileHoverBackgroundImage() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.image]
@@ -1367,6 +1414,13 @@ struct AppearanceSettingsView: View {
         Binding(
             get: { Double(preferences.effectiveTileHoverBackgroundCornerRadius) },
             set: { preferences.tileHoverBackgroundCornerRadius = CGFloat($0) }
+        )
+    }
+
+    private var hoverBackgroundPaddingBinding: Binding<Double> {
+        Binding(
+            get: { Double(preferences.effectiveTileHoverBackgroundPadding) },
+            set: { preferences.tileHoverBackgroundPadding = CGFloat($0) }
         )
     }
 

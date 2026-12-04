@@ -90,7 +90,7 @@ final class WindowPreviewWindowController: NSWindowController, ObservableObject 
 
         // Already showing for this tile — keep it, just refresh the frame in
         // case the dock layout shifted (magnification, edit mode exit, etc.).
-        if currentTileID == sourceTileID, window.isVisible {
+        if currentTileID == sourceTileID, window.isVisible, heldMainWindow === MainWindow.interactionWindow {
             activeSourceTileID = sourceTileID
             pendingDismissTask?.cancel()
             pendingDismissTask = nil
@@ -104,6 +104,7 @@ final class WindowPreviewWindowController: NSWindowController, ObservableObject 
         pendingDismissTask = nil
         dismissAnimationTask?.cancel()
         dismissAnimationTask = nil
+        if heldMainWindow !== MainWindow.interactionWindow { endDockVisibilityHoldIfNeeded() }
         beginDockVisibilityHoldIfNeeded()
 
         // Two-pass sizing: measure the natural content, then re-host the
@@ -231,7 +232,7 @@ final class WindowPreviewWindowController: NSWindowController, ObservableObject 
 
     private func beginDockVisibilityHoldIfNeeded() {
         guard !isHoldingDockVisible else { return }
-        guard let mainWindow = NSApp.windows.compactMap({ $0 as? MainWindow }).first else { return }
+        guard let mainWindow = MainWindow.interactionWindow else { return }
         mainWindow.beginInteraction()
         heldMainWindow = mainWindow
         isHoldingDockVisible = true
@@ -298,7 +299,7 @@ final class WindowPreviewWindowController: NSWindowController, ObservableObject 
     }
 
     private func convertToScreen(_ frame: CGRect) -> CGRect {
-        guard let dockFrame = NSApp.windows.compactMap({ $0 as? MainWindow }).first?.frame else {
+        guard let dockFrame = (heldMainWindow ?? MainWindow.interactionWindow)?.frame else {
             return frame
         }
         return CGRect(

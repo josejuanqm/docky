@@ -12,6 +12,11 @@ struct DividerTileView: View {
     @ObservedObject private var layout = DockLayoutService.shared
     @Bindable private var preferences = DockyPreferences.shared
 
+    init(tileID: String, layout: DockLayoutService = .shared) {
+        self.tileID = tileID
+        _layout = ObservedObject(wrappedValue: layout)
+    }
+
     var body: some View {
         GeometryReader { proxy in
             divider(globalFrame: proxy.frame(in: .global))

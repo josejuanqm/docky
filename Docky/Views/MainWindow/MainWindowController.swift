@@ -17,10 +17,10 @@ final class MainWindowController: NSWindowController {
     private var profileSwitcherWindowController: ProfileSwitcherWindowController?
     private var launchpadInspectorWindowController: LaunchpadInspectorWindowController?
 
-    override init(window: NSWindow?) {
+    init(window: NSWindow?, includesOverlays: Bool = true) {
         super.init(window: window)
 
-        guard let mainWindow = window as? MainWindow else {
+        guard includesOverlays, let mainWindow = window as? MainWindow else {
             return
         }
 

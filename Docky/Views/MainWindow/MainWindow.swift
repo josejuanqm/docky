@@ -17,6 +17,7 @@ final class MainWindowContainerView: NSView {
     private var leadingConstraint: NSLayoutConstraint!
     private var trailingConstraint: NSLayoutConstraint!
     private var pointerDisplayLink: CADisplayLink?
+    private var dockContext = DockWindowContext.shared
     private var lastPolledPointerLocation: NSPoint?
     private var lastPointerMoveTime: CFTimeInterval = 0
     private static let pointerRestDuration: CFTimeInterval = 0.5
@@ -123,7 +124,7 @@ final class MainWindowContainerView: NSView {
         super.mouseExited(with: event)
         stopPointerPolling()
         (window as? MainWindow)?.pointerDidExitWindow()
-        DockMagnificationService.shared.clearPointer()
+        dockContext.magnification.clearPointer()
     }
 
     override func viewDidMoveToWindow() {
@@ -131,6 +132,11 @@ final class MainWindowContainerView: NSView {
         if window == nil {
             stopPointerPolling()
         }
+    }
+
+    func configure(context: DockWindowContext) {
+        dockContext = context
+        contentView.rootView = MainWindowView(context: context)
     }
 
     /// An inactive app gets far fewer mouse-moved events, with gaps of up to
@@ -168,7 +174,7 @@ final class MainWindowContainerView: NSView {
         // An inactive app can get the exit event late.
         guard isMousePoint(convert(pointInWindow, from: nil), in: bounds) else {
             stopPointerPolling()
-            DockMagnificationService.shared.clearPointer()
+            dockContext.magnification.clearPointer()
             return
         }
         forwardMagnificationPointer(atWindowPoint: pointInWindow)
@@ -190,17 +196,17 @@ final class MainWindowContainerView: NSView {
             ? inHosting
             : CGPoint(x: inHosting.x, y: contentView.bounds.height - inHosting.y)
         guard cursorIsAtChromeFringe(topLeft, hostingSize: contentView.bounds.size) else {
-            DockMagnificationService.shared.clearPointer()
+            dockContext.magnification.clearPointer()
             return
         }
-        DockMagnificationService.shared.updatePointer(at: topLeft)
+        dockContext.magnification.updatePointer(at: topLeft)
     }
 
     /// Cross-axis bounds check against the resting chrome. We don't gate
     /// on the along-axis (proximity to dock edge in that direction is the
     /// whole point of the cosine falloff), only the cross-axis fringe.
     private func cursorIsAtChromeFringe(_ point: CGPoint, hostingSize: CGSize) -> Bool {
-        let chromeSize = DockLayoutService.shared.chromeSize
+        let chromeSize = dockContext.layout.chromeSize
         guard chromeSize.width > 0, chromeSize.height > 0 else { return true }
         let position = DockyPreferences.shared.windowPosition
             .resolved(systemOrientation: DockSettingsService.shared.orientation)
@@ -245,7 +251,9 @@ final class MainWindow: NSPanel {
     private let tileMutationAnimationDuration: TimeInterval = 0.18
     private let dockSettings = DockSettingsService.shared
     private let preferences = DockyPreferences.shared
-    private let layout = DockLayoutService.shared
+    private(set) var dockContext = DockWindowContext.shared
+    private var layout: DockLayoutService { dockContext.layout }
+    private(set) var assignedDisplayID: UInt32?
     private let tileStore = TileStore.shared
     private let editMode = DockEditModeService.shared
     private let minimumWidth: CGFloat = 120
@@ -334,7 +342,7 @@ final class MainWindow: NSPanel {
     /// to the inward cross-axis edge with magnification headroom on the
     /// other side. Overlays that need to align to chrome edges read this.
     func chromeScreenFrame() -> CGRect? {
-        let chromeSize = DockLayoutService.shared.chromeSize
+        let chromeSize = layout.chromeSize
         guard chromeSize.width > 0, chromeSize.height > 0 else { return nil }
         let position = DockyPreferences.shared.windowPosition
             .resolved(systemOrientation: DockSettingsService.shared.orientation)
@@ -370,6 +378,40 @@ final class MainWindow: NSPanel {
     override func awakeFromNib() {
         super.awakeFromNib()
         applyCurrentFrame(animated: false)
+    }
+
+    static func displayID(for screen: NSScreen) -> UInt32? {
+        (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
+    }
+
+    /// Extra panels keep their own geometry and pointer state. The original
+    /// panel retains the shared services used by existing overlays.
+    func pin(to screen: NSScreen) {
+        if assignedDisplayID == nil {
+            dockContext = DockWindowContext()
+            (contentView as? MainWindowContainerView)?.configure(context: dockContext)
+        }
+        assignedDisplayID = Self.displayID(for: screen)
+        title = "Docky — \(screen.localizedName)"
+        updatePointerScreenMonitoring()
+        refreshDisplayFrame()
+    }
+
+    /// Shared popovers anchor to the panel on the pointer's display.
+    static var interactionWindow: MainWindow? {
+        let windows = NSApp.windows.compactMap { $0 as? MainWindow }
+        let primary = windows.first { $0.assignedDisplayID == nil }
+        if DockyPreferences.shared.windowDisplayTarget == .allDisplays {
+            let point = NSEvent.mouseLocation
+            return windows.first { $0.isVisible && $0.screen?.frame.contains(point) == true }
+                ?? primary
+        }
+        return primary
+    }
+
+    func refreshDisplayFrame() {
+        applyCurrentFrame(animated: false)
+        updateFullscreenStateAndApply(animated: false)
     }
 
     private func performSetupIfNeeded() {
@@ -464,6 +506,7 @@ final class MainWindow: NSPanel {
             _ = preferences.effectiveWindowAxisSizing
             _ = preferences.windowPosition
             _ = preferences.windowDisplayTarget
+            _ = preferences.dividerSpacing
             _ = dockSettings.orientation
             _ = dockSettings.tileSize
             _ = dockSettings.largeSize
@@ -847,7 +890,8 @@ final class MainWindow: NSPanel {
             tileSize: baseTileSize,
             tileHeight: baseTileHeight,
             tileSpacing: preferences.effectiveTileSpacing,
-            position: position
+            position: position,
+            dividerSpacing: preferences.effectiveDividerSpacing
         )
         let alongAxisContentPadding = position.isVertical ? verticalContentPadding : horizontalContentPadding
         let layoutBounds = position.isVertical ? visibleBounds : screenBounds
@@ -878,6 +922,7 @@ final class MainWindow: NSPanel {
             tileHeight: baseTileHeight,
             tileSpacing: preferences.effectiveTileSpacing,
             position: position,
+            dividerSpacing: preferences.effectiveDividerSpacing,
             compactWidgets: compactsWidgetsForOverflow
         )
         let contentScale = overflowContentScale(
@@ -897,6 +942,7 @@ final class MainWindow: NSPanel {
             tileHeight: scaledTileHeight,
             tileSpacing: scaledTileSpacing,
             position: position,
+            dividerSpacing: preferences.effectiveDividerSpacing * contentScale,
             compactWidgets: compactsWidgetsForOverflow,
             edgePadding: TileContainerView.edgePadding * contentScale
         )
@@ -981,7 +1027,7 @@ final class MainWindow: NSPanel {
                 trailing: max(0, frame.maxX - restFrame.maxX),
                 isVertical: false
             )
-        DockLayoutService.shared.setAlongAxisInsets(
+        layout.setAlongAxisInsets(
             leading: restFrameInsets.leading,
             trailing: restFrameInsets.trailing
         )
@@ -1150,8 +1196,11 @@ final class MainWindow: NSPanel {
     }
 
     private func targetScreen() -> NSScreen? {
+        if let assignedDisplayID {
+            return NSScreen.screens.first { Self.displayID(for: $0) == assignedDisplayID }
+        }
         switch preferences.windowDisplayTarget {
-        case .primaryDisplay:
+        case .primaryDisplay, .allDisplays:
             return NSScreen.screens.first ?? NSScreen.main
         case .displayContainingPointer:
             let mouseLocation = NSEvent.mouseLocation

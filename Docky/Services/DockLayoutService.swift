@@ -27,7 +27,7 @@ final class DockLayoutService: ObservableObject {
     @Published private(set) var alongAxisLeadingInset: CGFloat = 0
     @Published private(set) var alongAxisTrailingInset: CGFloat = 0
 
-    private init() {}
+    init() {}
 
     func setAlongAxisInsets(leading: CGFloat, trailing: CGFloat) {
         if abs(alongAxisLeadingInset - leading) > 0.0001 {
@@ -68,5 +68,25 @@ final class DockLayoutService: ObservableObject {
 
     func scaled(_ value: CGFloat) -> CGFloat {
         value * contentScale
+    }
+}
+
+/// Layout and pointer state belong to a panel; tiles and preferences remain
+/// shared. Different display sizes must not overwrite each other's geometry.
+final class DockWindowContext {
+    static let shared = DockWindowContext(usesSharedServices: true)
+
+    let layout: DockLayoutService
+    let magnification: DockMagnificationService
+    let chromeMetrics: DockChromeMetricsService
+    let tileMagnification: TileMagnificationState
+
+    init(usesSharedServices: Bool = false) {
+        layout = usesSharedServices ? .shared : DockLayoutService()
+        magnification = usesSharedServices ? .shared : DockMagnificationService()
+        chromeMetrics = usesSharedServices ? .shared : DockChromeMetricsService()
+        tileMagnification = usesSharedServices ? .shared : TileMagnificationState(
+            pointer: magnification, chromeMetrics: chromeMetrics
+        )
     }
 }

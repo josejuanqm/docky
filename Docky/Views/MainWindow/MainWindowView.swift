@@ -16,8 +16,16 @@ struct MainWindowView: View {
     private let dockSettings = DockSettingsService.shared
     @Bindable private var preferences = DockyPreferences.shared
     @ObservedObject private var layoutService = DockLayoutService.shared
-    private let magnification = DockMagnificationService.shared
+    private let magnification: DockMagnificationService
     @ObservedObject private var chromeMetrics = DockChromeMetricsService.shared
+    private let dockContext: DockWindowContext
+
+    init(context: DockWindowContext = .shared) {
+        dockContext = context
+        _layoutService = ObservedObject(wrappedValue: context.layout)
+        magnification = context.magnification
+        _chromeMetrics = ObservedObject(wrappedValue: context.chromeMetrics)
+    }
 
     var body: some View {
         #if DEBUG
@@ -35,7 +43,7 @@ struct MainWindowView: View {
         // grown past the dock (magnification on a dock that fills its
         // edge) would otherwise enlarge the stack it sits in and shift the
         // tile canvas, throwing off the cursor-to-tile mapping.
-        TileContainerView()
+        TileContainerView(context: dockContext)
             .background(alignment: dockEdge) {
                 chromeBackground()
                     .frame(width: chromeFrameSize?.width, height: chromeFrameSize?.height)

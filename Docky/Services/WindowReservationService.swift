@@ -92,14 +92,14 @@ final class WindowReservationService {
     }
 
     private func scan(windows: [AppWindow]) {
-        guard let mainWindow = NSApp.windows.compactMap({ $0 as? MainWindow }).first,
-              let dockyScreen = mainWindow.screen,
-              let dockyFrame = mainWindow.currentReservationFrame,
-              let primaryScreenHeight = NSScreen.screens.first?.frame.height
-        else { return }
-
-        let visibleFrame = dockyScreen.visibleFrame
-        guard let dockySide = side(of: dockyFrame, on: visibleFrame) else { return }
+        guard let primaryScreenHeight = NSScreen.screens.first?.frame.height else { return }
+        let reservations = NSApp.windows.compactMap { window -> (NSScreen, CGRect, DockSide)? in
+            guard let panel = window as? MainWindow, panel.isVisible,
+                  let screen = panel.screen, let frame = panel.currentReservationFrame,
+                  let edge = side(of: frame, on: screen.visibleFrame) else { return nil }
+            return (screen, frame, edge)
+        }
+        guard !reservations.isEmpty else { return }
 
         let ownPID = ProcessInfo.processInfo.processIdentifier
         let now = Date()
@@ -132,8 +132,10 @@ final class WindowReservationService {
             // before any geometry comparison.
             let nsFrame = flipY(axFrame, primaryHeight: primaryScreenHeight)
 
-            // Only act on windows on the same screen as Docky.
-            guard let windowScreen = screenContaining(nsFrame), windowScreen == dockyScreen else { continue }
+            // Reserve space only where a visible Docky panel is present.
+            guard let windowScreen = screenContaining(nsFrame),
+                  let (_, dockyFrame, dockySide) = reservations.first(where: { $0.0 == windowScreen }) else { continue }
+            let visibleFrame = windowScreen.visibleFrame
 
             // Tile/maximize signature: window intersects Docky AND is anchored
             // to ≥2 edges of the visible frame. This catches full maximize (4
