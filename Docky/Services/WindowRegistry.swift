@@ -245,6 +245,11 @@ final class WindowRegistry: ObservableObject {
         windows.filter { $0.bundleIdentifier == bundleIdentifier }
     }
 
+    /// Window lifetime is independent of hiding and presentation snapshots.
+    func hasObservedWindows(for pid: pid_t) -> Bool {
+        observedWindowClosures[pid]?.isEmpty == false
+    }
+
     func windowsByRecency(forBundleIdentifier bundleIdentifier: String) -> [AppWindow] {
         // The registry's `windows` array is maintained in per-window MRU
         // order: focus/activation events bump only the actually-focused
