@@ -57,6 +57,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         _ = LaunchpadOverlayService.shared
         AppUpdateService.shared.checkForUpdatesInBackground()
         WindowReservationService.shared.start()
+        AutoQuitService.shared.start()
         DockBadgeService.shared.start()
 
         // Must precede TileStore.syncPreferencesFromSystemDockIfNeeded

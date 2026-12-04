@@ -3,7 +3,9 @@
 //  Docky
 //
 
+import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct BehaviorSettingsView: View {
     enum Subsection {
@@ -53,12 +55,62 @@ struct BehaviorSettingsView: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Placement, visibility, app-tile click, app folders, widgets, launch, and system-dock settings will return to their defaults. Appearance, app icons, and other settings are unaffected. This cannot be undone.")
+            Text("Auto Quit, placement, visibility, app-tile click, app folders, widgets, launch, and system-dock settings will return to their defaults. Appearance, app icons, and other settings are unaffected. This cannot be undone.")
         }
     }
 
     @ViewBuilder
     private var generalSection: some View {
+        Section("Auto Quit") {
+            Toggle("Quit after closing the last window", isOn: $preferences.autoQuitsApps)
+
+            Text("Only the applications listed below will quit automatically. Minimized windows and windows on other displays or Spaces keep an app running. Requires Accessibility permission.")
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack {
+                Text("Quit Delay")
+                Slider(value: $preferences.autoQuitDelay, in: 0.5...10, step: 0.5) {
+                    Text("Auto Quit Delay")
+                }
+                .labelsHidden()
+                Text("\(preferences.autoQuitDelay, specifier: "%.1f") s")
+                    .foregroundStyle(.secondary)
+                    .frame(width: 48, alignment: .trailing)
+            }
+
+            if preferences.autoQuitBundleIdentifiers.isEmpty {
+                Text("Add an application to enable Auto Quit for it.")
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(preferences.autoQuitBundleIdentifiers.sorted(), id: \.self) { bundleID in
+                HStack(spacing: 10) {
+                    Image(nsImage: IconCacheService.shared.icon(forBundleIdentifier: bundleID))
+                        .resizable()
+                        .frame(width: 24, height: 24)
+                    VStack(alignment: .leading) {
+                        Text(NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
+                            .map { FileManager.default.displayName(atPath: $0.path) } ?? bundleID)
+                        Text(bundleID)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button {
+                        preferences.autoQuitBundleIdentifiers.removeAll { $0 == bundleID }
+                    } label: {
+                        Image(systemName: "minus.circle")
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Remove \(bundleID) from Auto Quit")
+                }
+            }
+            Button("Add Applications…", action: addAutoQuitApplications)
+            Text("Finder, Docky, and system services are excluded. A new window or hiding the app cancels the pending quit.")
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+
         Section("Behavior") {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Reset Behavior Settings")
@@ -71,12 +123,28 @@ struct BehaviorSettingsView: View {
                     Spacer()
                 }
 
-                Text("Reverts every behavior setting (placement, visibility, app-tile click, app folders, widgets, launch, system-dock) to its built-in default. Use this when a theme has nudged behavior in a direction you want to undo.")
+                Text("Reverts every behavior setting (Auto Quit, placement, visibility, app-tile click, app folders, widgets, launch, system-dock) to its built-in default. Use this when a theme has nudged behavior in a direction you want to undo.")
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.vertical, 4)
         }
+    }
+
+    private func addAutoQuitApplications() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.application]
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.directoryURL = URL(fileURLWithPath: "/Applications")
+        panel.prompt = String(localized: "Add")
+        guard panel.runModal() == .OK else { return }
+        let identifiers = panel.urls.compactMap { url -> String? in
+            guard let bundleID = Bundle(url: url)?.bundleIdentifier,
+                  AutoQuitService.canManage(bundleID: bundleID, url: url) else { return nil }
+            return bundleID
+        }
+        preferences.autoQuitBundleIdentifiers = Array(Set(preferences.autoQuitBundleIdentifiers + identifiers)).sorted()
     }
 
     @ViewBuilder

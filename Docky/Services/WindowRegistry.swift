@@ -105,6 +105,12 @@ struct AppWindow: Identifiable, Hashable {
     }
 }
 
+enum WindowLifecycleEvent {
+    case created(pid_t)
+    case closed(pid_t)
+    case miniaturized(pid_t)
+}
+
 final class WindowRegistry: ObservableObject {
     static let shared = WindowRegistry()
     private static let logger = Logger(subsystem: "gt.quintero.Docky", category: "WindowRegistry")
@@ -120,6 +126,9 @@ final class WindowRegistry: ObservableObject {
     /// focus-out (capture the outgoing window while it's still on top).
     /// The associated value is `AppWindow.windowIdentifier`.
     let previewInvalidations = PassthroughSubject<String, Never>()
+
+    /// Actual window events, separate from visibility and snapshot changes.
+    let windowLifecycleEvents = PassthroughSubject<WindowLifecycleEvent, Never>()
 
     /// Per-pid tracking of the AX-focused window so we can name the
     /// outgoing window when focus changes. Only used to drive preview
@@ -199,6 +208,7 @@ final class WindowRegistry: ObservableObject {
     }
 
     private var applicationObservers: [pid_t: AXObserver] = [:]
+    private var observedWindowClosures: [pid_t: Set<WindowID>] = [:]
     private var workspaceObservers: [NSObjectProtocol] = []
     private var permissionsCancellable: AnyCancellable?
     private var observationsActive = false
@@ -495,6 +505,7 @@ final class WindowRegistry: ObservableObject {
             )
         }
         applicationObservers.removeAll()
+        observedWindowClosures.removeAll()
 
         if !windows.isEmpty {
             windows = []
@@ -631,6 +642,7 @@ final class WindowRegistry: ObservableObject {
     }
 
     private func removeObserver(for pid: pid_t) {
+        observedWindowClosures.removeValue(forKey: pid)
         guard let observer = applicationObservers.removeValue(forKey: pid) else {
             return
         }
@@ -670,9 +682,13 @@ final class WindowRegistry: ObservableObject {
             // and bump only that one (not the app's whole block).
             bumpFocusedWindowToTop(pid: pid)
 
-        case kAXWindowCreatedNotification,
-             kAXWindowMiniaturizedNotification,
+        case kAXWindowCreatedNotification:
+            windowLifecycleEvents.send(.created(pid))
+            syncWindows(for: pid)
+
+        case kAXWindowMiniaturizedNotification,
              kAXWindowDeminiaturizedNotification:
+            windowLifecycleEvents.send(.miniaturized(pid))
             // These can fire for background apps (e.g., "open in new window"
             // from a notification). Don't bump — just refresh in place.
             syncWindows(for: pid)
@@ -697,7 +713,9 @@ final class WindowRegistry: ObservableObject {
             removeWindows(for: pid)
 
         case kAXUIElementDestroyedNotification:
+            let wasWindow = observedWindowClosures[pid]?.remove(WindowID(element: element)) != nil
             removeWindow(matching: element, pid: pid)
+            if wasWindow { windowLifecycleEvents.send(.closed(pid)) }
 
         default:
             break
@@ -828,6 +846,19 @@ final class WindowRegistry: ObservableObject {
                 appDisplayName: displayName
             ) else { continue }
             guard passesAppDiscriminator(window: window, element: element) else { continue }
+            // Destruction notifications are not reliably forwarded from a
+            // window to its application element. Reuse this app's observer
+            // to subscribe directly, retaining identity until destruction.
+            if observedWindowClosures[pid]?.contains(id) != true,
+               let observer = applicationObservers[pid] {
+                let status = AXObserverAddNotification(
+                    observer, element, kAXUIElementDestroyedNotification as CFString,
+                    Unmanaged.passUnretained(self).toOpaque()
+                )
+                if status == .success || status == .notificationAlreadyRegistered {
+                    observedWindowClosures[pid, default: []].insert(id)
+                }
+            }
             result.append(window)
         }
         return result
@@ -1060,6 +1091,7 @@ final class WindowRegistry: ObservableObject {
 
         // The sidebar can acquire its title after the AX creation event.
         if existing.bundleIdentifier == "com.operasoftware.Opera", resolvedTitle == "Browser sidebar widget" {
+            observedWindowClosures[pid]?.remove(existing.id)
             windows.remove(at: index)
             return
         }

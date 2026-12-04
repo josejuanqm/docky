@@ -1850,6 +1850,31 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
         }
     }
 
+    var autoQuitsApps: Bool {
+        didSet {
+            guard autoQuitsApps != oldValue else { return }
+            defaults.set(autoQuitsApps, forKey: Keys.autoQuitsApps)
+        }
+    }
+
+    var autoQuitBundleIdentifiers: [String] {
+        didSet {
+            guard autoQuitBundleIdentifiers != oldValue else { return }
+            defaults.set(autoQuitBundleIdentifiers, forKey: Keys.autoQuitBundleIdentifiers)
+        }
+    }
+
+    var autoQuitDelay: TimeInterval {
+        didSet {
+            let clamped = autoQuitDelay.isFinite ? min(10, max(0.5, autoQuitDelay)) : 2
+            if autoQuitDelay != clamped {
+                autoQuitDelay = clamped
+            }
+            guard autoQuitDelay != oldValue else { return }
+            defaults.set(autoQuitDelay, forKey: Keys.autoQuitDelay)
+        }
+    }
+
     /// Dwell time the pointer must spend at the screen edge before Docky
     /// reveals while a fullscreen app is on the target screen. Mirrors the
     /// macOS Dock's intent-gating behavior in fullscreen.
@@ -3695,6 +3720,9 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
         static let windowPreviewHoverDelay = "docky.windowPreviewHoverDelay"
         static let windowPreviewLayout = "docky.windowPreviewLayout"
         static let maximizedWindowBehavior = "docky.maximizedWindowBehavior"
+        static let autoQuitsApps = "docky.autoQuitsApps"
+        static let autoQuitBundleIdentifiers = "docky.autoQuitBundleIdentifiers"
+        static let autoQuitDelay = "docky.autoQuitDelay"
         static let hidesSystemDock = "docky.hidesSystemDock"
         static let overflowBehavior = "docky.overflowBehavior"
         static let windowAxisSizing = "docky.windowAxisSizing"
@@ -3811,6 +3839,9 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
         static let windowPreviewHoverDelay: TimeInterval = 1.0
         static let windowPreviewLayout: WindowSwitcherLayout = .auto
         static let maximizedWindowBehavior: MaximizedWindowBehavior = .ignore
+        static let autoQuitsApps = false
+        static let autoQuitBundleIdentifiers: [String] = []
+        static let autoQuitDelay: TimeInterval = 2
         static let hidesSystemDock = true
         static let overflowBehavior: DockOverflowBehavior = .rescale
         static let windowAxisSizing: DockWindowAxisSizing = .fitContent
@@ -3955,6 +3986,7 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
         let storedWindowPreviewHoverDelay = defaults.object(forKey: Keys.windowPreviewHoverDelay) as? Double
         let storedWindowPreviewLayout = defaults.string(forKey: Keys.windowPreviewLayout)
         let storedMaximizedWindowBehavior = defaults.string(forKey: Keys.maximizedWindowBehavior)
+        let storedAutoQuitDelay = defaults.object(forKey: Keys.autoQuitDelay) as? Double
         let storedHidesSystemDock = defaults.object(forKey: Keys.hidesSystemDock) as? Bool
         let storedOverflowBehavior = defaults.string(forKey: Keys.overflowBehavior)
         let storedWindowAxisSizing = defaults.string(forKey: Keys.windowAxisSizing)
@@ -4094,6 +4126,9 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
         self.windowPreviewHoverDelay = max(storedWindowPreviewHoverDelay ?? DefaultValues.windowPreviewHoverDelay, 0)
         self.windowPreviewLayout = storedWindowPreviewLayout.flatMap(WindowSwitcherLayout.init(rawValue:)) ?? DefaultValues.windowPreviewLayout
         self.maximizedWindowBehavior = (storedMaximizedWindowBehavior.flatMap(MaximizedWindowBehavior.init(rawValue:)) ?? DefaultValues.maximizedWindowBehavior)
+        self.autoQuitsApps = defaults.object(forKey: Keys.autoQuitsApps) as? Bool ?? DefaultValues.autoQuitsApps
+        self.autoQuitBundleIdentifiers = Self.normalizedBundleIdentifiers(defaults.stringArray(forKey: Keys.autoQuitBundleIdentifiers) ?? DefaultValues.autoQuitBundleIdentifiers)
+        self.autoQuitDelay = storedAutoQuitDelay.flatMap { $0.isFinite ? min(10, max(0.5, $0)) : nil } ?? DefaultValues.autoQuitDelay
         self.hidesSystemDock = storedHidesSystemDock ?? DefaultValues.hidesSystemDock
         self.overflowBehavior = (storedOverflowBehavior.flatMap(DockOverflowBehavior.init(rawValue:)) ?? DefaultValues.overflowBehavior)
         self.windowAxisSizing = (storedWindowAxisSizing.flatMap(DockWindowAxisSizing.init(rawValue:)) ?? DefaultValues.windowAxisSizing)
@@ -4363,6 +4398,9 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
     /// pinned tiles, and feature-specific surfaces (Launchpad / Window
     /// Manager / Actions) untouched. Mirrors `resetAppearanceToDefaults`.
     func resetBehaviorToDefaults() {
+        autoQuitsApps = DefaultValues.autoQuitsApps
+        autoQuitBundleIdentifiers = DefaultValues.autoQuitBundleIdentifiers
+        autoQuitDelay = DefaultValues.autoQuitDelay
         // Placement
         windowPosition = DefaultValues.windowPosition
         windowDisplayTarget = DefaultValues.windowDisplayTarget
@@ -4421,6 +4459,9 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
     }
 
     func resetToDefaults() {
+        autoQuitsApps = DefaultValues.autoQuitsApps
+        autoQuitBundleIdentifiers = DefaultValues.autoQuitBundleIdentifiers
+        autoQuitDelay = DefaultValues.autoQuitDelay
         tileHoverBackgroundPadding = nil
         tileActiveBackgroundPadding = nil
         tileVerticalPadding = DefaultValues.tileVerticalPadding
