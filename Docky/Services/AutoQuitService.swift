@@ -120,7 +120,7 @@ final class AutoQuitService {
               app.activationPolicy == .regular,
               app.processIdentifier != ProcessInfo.processInfo.processIdentifier,
               let bundleID = app.bundleIdentifier, let url = app.bundleURL,
-              preferences.autoQuitBundleIdentifiers.contains(bundleID) else { return false }
+              !preferences.autoQuitBundleIdentifiers.contains(bundleID) else { return false }
         return Self.canManage(bundleID: bundleID, url: url)
     }
 

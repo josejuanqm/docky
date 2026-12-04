@@ -64,7 +64,7 @@ struct BehaviorSettingsView: View {
         Section("Auto Quit") {
             Toggle("Quit after closing the last window", isOn: $preferences.autoQuitsApps)
 
-            Text("Only the applications listed below will quit automatically. Minimized windows and windows on other displays or Spaces keep an app running. Requires Accessibility permission.")
+            Text("When enabled, apps quit after their last window closes, except those listed below. Minimized windows and windows on other displays or Spaces keep an app running. Requires Accessibility permission.")
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
@@ -79,8 +79,10 @@ struct BehaviorSettingsView: View {
                     .frame(width: 48, alignment: .trailing)
             }
 
+            Text("Exceptions")
+                .font(.headline)
             if preferences.autoQuitBundleIdentifiers.isEmpty {
-                Text("Add an application to enable Auto Quit for it.")
+                Text("No applications are excluded.")
                     .foregroundStyle(.secondary)
             }
             ForEach(preferences.autoQuitBundleIdentifiers.sorted(), id: \.self) { bundleID in
@@ -102,11 +104,11 @@ struct BehaviorSettingsView: View {
                         Image(systemName: "minus.circle")
                     }
                     .buttonStyle(.borderless)
-                    .accessibilityLabel("Remove \(bundleID) from Auto Quit")
+                    .accessibilityLabel("Remove \(bundleID) from exceptions")
                 }
             }
-            Button("Add Applications…", action: addAutoQuitApplications)
-            Text("Finder, Docky, and system services are excluded. A new window or hiding the app cancels the pending quit.")
+            Button("Add Exceptions…", action: addAutoQuitApplications)
+            Text("Finder, Docky, and system services are always excluded. A new window or hiding the app cancels the pending quit.")
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
