@@ -112,7 +112,7 @@ final class WorkspaceService: ObservableObject {
         minimizedWindowPreviews[window.windowIdentifier]
     }
 
-    func activateOrOpen(bundleIdentifier: String) {
+    func activateOrOpen(bundleIdentifier: String, focusSingleWindow: Bool = false) {
         guard let runningApp = NSRunningApplication.runningApplications(withBundleIdentifier: bundleIdentifier).first else {
             // Not running: launch it.
             if let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleIdentifier) {
@@ -152,6 +152,13 @@ final class WorkspaceService: ObservableObject {
                 runningApp: runningApp,
                 visibleWindows: visibleWindows
             )
+            return
+        }
+
+        // A Dock tile targets the last-used window instead of raising every
+        // window of a background app. Other activation callers keep their behavior.
+        if focusSingleWindow, let window = visibleWindows.first ?? allWindows.first {
+            _ = focus(window: window)
             return
         }
 
@@ -195,6 +202,19 @@ final class WorkspaceService: ObservableObject {
         case .minimizeAll:
             minimizeAllWindows(visibleWindows)
         }
+    }
+
+    /// Stable identity order prevents MRU updates after each focus from making
+    /// wheel navigation bounce between the same two windows.
+    @discardableResult
+    func cycleAppWindow(bundleIdentifier: String, direction: Int) -> Bool {
+        let recentWindows = appWindows(bundleIdentifier: bundleIdentifier)
+        guard let current = recentWindows.first else { return false }
+        let ordered = recentWindows.sorted { $0.windowIdentifier < $1.windowIdentifier }
+        let currentIndex = ordered.firstIndex { $0.id == current.id } ?? 0
+        let step = direction < 0 ? -1 : 1
+        let index = (currentIndex + step + ordered.count) % ordered.count
+        return focus(window: ordered[index])
     }
 
     private func cycleFrontmostAppWindows(_ visibleWindows: [AppWindow]) {

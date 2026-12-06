@@ -56,7 +56,7 @@ final class DockMagnificationService {
     /// having to observe the pointer.
     @ObservationIgnored var onUpdate: (() -> Void)?
 
-    private init() {
+    init() {
         screenObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification,
             object: nil,
@@ -66,6 +66,12 @@ final class DockMagnificationService {
                 self?.frameInterval = Self.fastestFrameInterval()
             }
         }
+    }
+
+    deinit {
+        if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
+        rampTimer?.invalidate()
+        publishTimer?.invalidate()
     }
 
     /// Frame duration of the fastest attached display, so publishing is

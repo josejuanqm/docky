@@ -59,6 +59,7 @@ final class WidgetExpansionWindowController: NSWindowController, ObservableObjec
         pendingDismissTask = nil
         dismissAnimationTask?.cancel()
         dismissAnimationTask = nil
+        if heldMainWindow !== MainWindow.interactionWindow { endDockVisibilityHoldIfNeeded() }
         beginDockVisibilityHoldIfNeeded()
 
         let resolvedTileSize = max(1, min(
@@ -187,7 +188,7 @@ final class WidgetExpansionWindowController: NSWindowController, ObservableObjec
 
     private func beginDockVisibilityHoldIfNeeded() {
         guard !isHoldingDockVisible else { return }
-        guard let mainWindow = NSApp.windows.compactMap({ $0 as? MainWindow }).first else { return }
+        guard let mainWindow = MainWindow.interactionWindow else { return }
 
         mainWindow.beginInteraction()
         heldMainWindow = mainWindow
@@ -244,7 +245,7 @@ final class WidgetExpansionWindowController: NSWindowController, ObservableObjec
     }
 
     private func convertToScreen(_ frame: CGRect) -> CGRect {
-        guard let dockFrame = NSApp.windows.compactMap({ $0 as? MainWindow }).first?.frame else {
+        guard let dockFrame = (heldMainWindow ?? MainWindow.interactionWindow)?.frame else {
             return frame
         }
         return CGRect(

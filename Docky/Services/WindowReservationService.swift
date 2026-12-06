@@ -27,6 +27,12 @@ final class WindowReservationService {
 
     private var cancellables: Set<AnyCancellable> = []
     private var registrySubscription: AnyCancellable?
+    private var geometrySubscription: AnyCancellable?
+    private var pendingScans: [WindowID: DispatchWorkItem] = [:]
+    private var observedFrames: [WindowID: CGRect] = [:]
+    // Native Fill can report its final frame while its spring animation is
+    // still running and able to overwrite an AX resize.
+    private let geometrySettleInterval: TimeInterval = 0.35
     private var windowCooldowns: [WindowID: Date] = [:]
     /// AX-space frame we last asked each window to take, checked on the
     /// next scan to see whether the resize landed.
@@ -79,27 +85,75 @@ final class WindowReservationService {
         registrySubscription = registry.$windows
             .receive(on: DispatchQueue.main)
             .sink { [weak self] windows in
-                self?.scan(windows: windows)
+                self?.scheduleScan(windows: windows)
+            }
+        geometrySubscription = registry.geometryChanges
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] id in
+                guard let self else { return }
+                self.scheduleScan(windows: self.registry.windows, geometryEvent: id)
             }
     }
 
     private func detach() {
         registrySubscription?.cancel()
         registrySubscription = nil
+        geometrySubscription?.cancel()
+        geometrySubscription = nil
+        for scan in pendingScans.values { scan.cancel() }
+        pendingScans.removeAll()
+        observedFrames.removeAll()
         windowCooldowns.removeAll()
         pendingTargets.removeAll()
         stuckFrames.removeAll()
     }
 
-    private func scan(windows: [AppWindow]) {
-        guard let mainWindow = NSApp.windows.compactMap({ $0 as? MainWindow }).first,
-              let dockyScreen = mainWindow.screen,
-              let dockyFrame = mainWindow.currentReservationFrame,
-              let primaryScreenHeight = NSScreen.screens.first?.frame.height
-        else { return }
+    private func scheduleScan(windows: [AppWindow], geometryEvent: WindowID? = nil) {
+        let liveIDs = Set(windows.map(\.id))
+        for id in Array(pendingScans.keys) where !liveIDs.contains(id) {
+            pendingScans.removeValue(forKey: id)?.cancel()
+        }
+        observedFrames = observedFrames.filter { liveIDs.contains($0.key) }
+        pendingTargets = pendingTargets.filter { liveIDs.contains($0.key) }
+        stuckFrames = stuckFrames.filter { liveIDs.contains($0.key) }
 
-        let visibleFrame = dockyScreen.visibleFrame
-        guard let dockySide = side(of: dockyFrame, on: visibleFrame) else { return }
+        for window in windows where window.processIdentifier != ProcessInfo.processInfo.processIdentifier {
+            let id = window.id
+            guard let frame = window.frame else {
+                observedFrames[id] = nil
+                pendingScans.removeValue(forKey: id)?.cancel()
+                continue
+            }
+            // Confirm immediately: a new gesture can replace the deferred
+            // scan before it gets a chance to acknowledge our last resize.
+            if let target = pendingTargets[id], rectsMatch(frame, target) {
+                pendingTargets[id] = nil
+            }
+            guard observedFrames[id] != frame || geometryEvent == id else { continue }
+            observedFrames[id] = frame
+            pendingScans[id]?.cancel()
+            // Native zoom animates through almost-maximized frames. Wait for
+            // its last geometry notification, including an unchanged frame,
+            // without delaying it for unrelated updates.
+            let scan = DispatchWorkItem { [weak self] in
+                guard let self, self.registrySubscription != nil else { return }
+                self.pendingScans[id] = nil
+                self.scan(windows: self.registry.windows, onlyWindow: id)
+            }
+            pendingScans[id] = scan
+            DispatchQueue.main.asyncAfter(deadline: .now() + geometrySettleInterval, execute: scan)
+        }
+    }
+
+    private func scan(windows: [AppWindow], onlyWindow: WindowID? = nil) {
+        guard let primaryScreenHeight = NSScreen.screens.first?.frame.height else { return }
+        let reservations = NSApp.windows.compactMap { window -> (NSScreen, CGRect, DockSide)? in
+            guard let panel = window as? MainWindow, panel.isVisible,
+                  let screen = panel.screen, let frame = panel.currentReservationFrame,
+                  let edge = side(of: frame, on: screen.visibleFrame) else { return nil }
+            return (screen, frame, edge)
+        }
+        guard !reservations.isEmpty else { return }
 
         let ownPID = ProcessInfo.processInfo.processIdentifier
         let now = Date()
@@ -110,9 +164,9 @@ final class WindowReservationService {
         stuckFrames = stuckFrames.filter { liveIDs.contains($0.key) }
 
         for window in windows where window.processIdentifier != ownPID {
-            if let until = windowCooldowns[window.id], now < until { continue }
-
+            if let onlyWindow, window.id != onlyWindow { continue }
             guard let axFrame = window.frame else { continue }
+            if let until = windowCooldowns[window.id], now < until { continue }
 
             // A window that didn't take our last resize stays untouched until
             // its frame changes (e.g. the user maximizes it again). Without
@@ -132,8 +186,10 @@ final class WindowReservationService {
             // before any geometry comparison.
             let nsFrame = flipY(axFrame, primaryHeight: primaryScreenHeight)
 
-            // Only act on windows on the same screen as Docky.
-            guard let windowScreen = screenContaining(nsFrame), windowScreen == dockyScreen else { continue }
+            // Reserve space only where a visible Docky panel is present.
+            guard let windowScreen = screenContaining(nsFrame),
+                  let (_, dockyFrame, dockySide) = reservations.first(where: { $0.0 == windowScreen }) else { continue }
+            let visibleFrame = windowScreen.visibleFrame
 
             // Tile/maximize signature: window intersects Docky AND is anchored
             // to ≥2 edges of the visible frame. This catches full maximize (4

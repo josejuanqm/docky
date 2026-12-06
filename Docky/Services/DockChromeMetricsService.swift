@@ -26,7 +26,7 @@ final class DockChromeMetricsService: ObservableObject {
     /// cursor. Zero for a centered stack, which grows evenly both ways.
     @Published private(set) var alongAxisOffset: CGFloat = 0
 
-    private init() {}
+    init() {}
 
     func setAlongAxis(growth: CGFloat, offset: CGFloat) {
         if abs(alongAxisGrowth - growth) > 0.0001 {

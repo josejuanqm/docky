@@ -22,12 +22,13 @@ struct AppFolderTileView: View {
     init(
         tile: AppFolderTile,
         cornerRadius: CGFloat,
-        suppressesGroupedOpenedBackdrop: Bool = false
+        suppressesGroupedOpenedBackdrop: Bool = false,
+        layout: DockLayoutService = .shared
     ) {
         self.tile = tile
         self.cornerRadius = cornerRadius
         self.suppressesGroupedOpenedBackdrop = suppressesGroupedOpenedBackdrop
-        self._layout = ObservedObject(wrappedValue: DockLayoutService.shared)
+        self._layout = ObservedObject(wrappedValue: layout)
         self._preferences = Bindable(wrappedValue: DockyPreferences.shared)
         self._store = ObservedObject(wrappedValue: TileStore.shared)
         self._workspace = ObservedObject(wrappedValue: WorkspaceService.shared)

@@ -108,6 +108,7 @@ final class StartMenuOverlayWindowController: NSWindowController {
     }
 
     private func present() {
+        mainWindow = MainWindow.interactionWindow
         guard let panel = window as? StartMenuPanel, let main = mainWindow else { return }
         updateFrame()
         beginMainInteraction()

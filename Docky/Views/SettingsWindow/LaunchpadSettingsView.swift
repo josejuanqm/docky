@@ -64,6 +64,14 @@ struct LaunchpadSettingsView: View {
                 .padding(.vertical, 4)
             }
 
+            Section("Trackpad") {
+                Toggle("Open with a four-finger pinch", isOn: $preferences.enablesLaunchpadPinchGesture)
+                    .disabled(!preferences.enablesLaunchpadOverlay)
+                Text("Pinch four fingers together on your trackpad to open Docky's Launchpad from any app.")
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
             Section("Layout") {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {

@@ -23,6 +23,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         window.titlebarAppearsTransparent = true
         window.toolbarStyle = .unified
         window.toolbar = NSToolbar(identifier: "DockySettingsToolbar")
+        window.setFrameAutosaveName("DockySettingsWindow")
         window.center()
         window.isReleasedWhenClosed = false
         self.init(window: window)

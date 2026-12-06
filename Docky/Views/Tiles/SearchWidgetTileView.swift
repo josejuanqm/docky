@@ -54,7 +54,8 @@ struct SearchWidgetTileView: View {
             // current key window, it just gates future requests).
             MainWindow.allowsKeyWindow = focused
             DispatchQueue.main.async {
-                guard let window = NSApp.windows.first(where: { $0 is MainWindow }) else { return }
+                let target = focused ? MainWindow.interactionWindow : NSApp.keyWindow as? MainWindow
+                guard let window = target else { return }
                 if focused {
                     window.makeKey()
                 } else {

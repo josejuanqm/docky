@@ -18,7 +18,12 @@ struct TileContainerView: View {
     @Bindable private var preferences = DockyPreferences.shared
     @ObservedObject private var editMode = DockEditModeService.shared
     @ObservedObject private var dockDrag = DockDragService.shared
-    private let magnificationState = TileMagnificationState.shared
+    private let magnificationState: TileMagnificationState
+
+    init(context: DockWindowContext = .shared) {
+        _layout = ObservedObject(wrappedValue: context.layout)
+        magnificationState = context.tileMagnification
+    }
 
     @State private var draggedTileID: String?
     @State private var draggedTileOffset: CGFloat = 0
@@ -231,7 +236,8 @@ struct TileContainerView: View {
             isTrashDropTarget: draggedTrashTargetTileID == tile.id
                 || (isTrashTile && dockDrag.documentTargetTileID == tile.id),
             sizing: tileSizing,
-            magnification: magnificationState.slot(for: tile.id)
+            magnification: magnificationState.slot(for: tile.id),
+            layout: layout
         )
             .opacity(isHiddenForActiveDrag(tileID: tile.id) ? 0 : 1)
             .background(alignment: .topLeading) {
@@ -261,12 +267,13 @@ struct TileContainerView: View {
                 tileHeight: tileHeight,
                 tileSpacing: effectiveTileSpacing,
                 position: position,
+                dividerSpacing: layout.scaled(preferences.effectiveDividerSpacing),
                 compactWidgets: layout.compactsWidgetsForOverflow
             )
             ZStack {
                 draggedSelectionStackPreview(size: size)
 
-                TileView(tile: draggedTile, isDragging: true)
+                TileView(tile: draggedTile, isDragging: true, layout: layout)
                     .frame(width: size.width, height: size.height)
             }
                 .position(draggedTilePosition)
@@ -772,6 +779,7 @@ struct TileContainerView: View {
                 tileHeight: tileHeight,
                 tileSpacing: effectiveTileSpacing,
                 position: position,
+                dividerSpacing: layout.scaled(preferences.effectiveDividerSpacing),
                 compactWidgets: layout.compactsWidgetsForOverflow
             )
             return projected(size: size)
@@ -787,6 +795,7 @@ struct TileContainerView: View {
             tileHeight: tileHeight,
             tileSpacing: effectiveTileSpacing,
             position: position,
+            dividerSpacing: layout.scaled(preferences.effectiveDividerSpacing),
             compactWidgets: layout.compactsWidgetsForOverflow,
             edgePadding: 0
         )
@@ -920,6 +929,7 @@ struct TileContainerView: View {
         let spacing = effectiveTileSpacing
         let position = self.position
         let compactWidgets = layout.compactsWidgetsForOverflow
+        let dividerSpacing = layout.scaled(preferences.effectiveDividerSpacing)
         let projectedExtent: (CGSize) -> CGFloat = { size in
             position.isVertical ? size.height : size.width
         }
@@ -933,6 +943,7 @@ struct TileContainerView: View {
                     tileHeight: restTileHeight,
                     tileSpacing: spacing,
                     position: position,
+                    dividerSpacing: dividerSpacing,
                     compactWidgets: compactWidgets
                 )),
                 magnifies: shouldMagnify(tile)
@@ -961,6 +972,7 @@ struct TileContainerView: View {
                     tileHeight: iconSize + (restTileHeight - restIconSize),
                     tileSpacing: spacing,
                     position: position,
+                    dividerSpacing: dividerSpacing,
                     compactWidgets: compactWidgets
                 ))
             }
@@ -1004,6 +1016,7 @@ struct TileContainerView: View {
             restTileHeight: tileHeight,
             spacing: effectiveTileSpacing,
             position: position,
+            dividerSpacing: layout.scaled(preferences.effectiveDividerSpacing),
             compactWidgets: layout.compactsWidgetsForOverflow
         )
     }
@@ -1358,7 +1371,7 @@ struct TileContainerView: View {
     }
 
     private func handleDragKeyDown(_ event: NSEvent) -> Bool {
-        guard event.type == .keyDown,
+        guard isInteractionPanel, event.type == .keyDown,
               event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty,
               event.charactersIgnoringModifiers == " " else {
             return false
@@ -1483,6 +1496,7 @@ struct TileContainerView: View {
     }
 
     private func updateExternalDragDestinationIndex(at location: CGPoint?) {
+        guard isInteractionPanel else { return }
         guard let location, let kind = dockDrag.kind else {
             dockDrag.destinationIndex = nil
             dockDrag.destinationSection = nil
@@ -1547,6 +1561,7 @@ struct TileContainerView: View {
     }
 
     private func updatePaletteDropDestinationFromCursor(at location: CGPoint?) {
+        guard isInteractionPanel else { return }
         guard let location, let paletteDrag = editMode.paletteDrag else {
             return
         }
@@ -1563,6 +1578,11 @@ struct TileContainerView: View {
             canDropIntoPinned: Self.makePinnedItem(from: paletteDrag) != nil,
             canDropIntoTrailing: Self.makeTrailingItem(from: paletteDrag) != nil
         )
+    }
+
+    private var isInteractionPanel: Bool {
+        preferences.windowDisplayTarget != .allDisplays
+            || MainWindow.interactionWindow?.dockContext.layout === layout
     }
 
     private func documentDropTargetTileID(at location: CGPoint) -> String? {
@@ -1874,9 +1894,10 @@ struct TileContainerView: View {
         tileHeight: CGFloat,
         tileSpacing: CGFloat = 0,
         position: ResolvedDockWindowPosition,
+        dividerSpacing: CGFloat? = nil,
         compactWidgets: Bool = false
     ) -> CGSize {
-        let dividerExtent = tileSize * 0.5
+        let dividerExtent = max(1, dividerSpacing ?? tileSize * 0.5)
 
         return switch (position.isVertical, tile.content) {
         case (false, .divider):
@@ -1937,11 +1958,12 @@ struct TileContainerView: View {
         tileHeight: CGFloat,
         tileSpacing: CGFloat,
         position: ResolvedDockWindowPosition,
+        dividerSpacing: CGFloat? = nil,
         compactWidgets: Bool = false,
         edgePadding: CGFloat = Self.edgePadding
     ) -> CGSize {
         let sizes = tiles.map {
-            size(for: $0, tileSize: tileSize, tileHeight: tileHeight, tileSpacing: tileSpacing, position: position, compactWidgets: compactWidgets)
+            size(for: $0, tileSize: tileSize, tileHeight: tileHeight, tileSpacing: tileSpacing, position: position, dividerSpacing: dividerSpacing, compactWidgets: compactWidgets)
         }
         let spacings = max(0, CGFloat(tiles.count) - 1) * tileSpacing
 
@@ -2171,6 +2193,7 @@ private struct TileSizing: Equatable {
     let restTileHeight: CGFloat
     let spacing: CGFloat
     let position: ResolvedDockWindowPosition
+    let dividerSpacing: CGFloat
     let compactWidgets: Bool
 
     /// Padding stays constant while the icon grows, matching Apple's Dock
@@ -2183,6 +2206,7 @@ private struct TileSizing: Equatable {
             tileHeight: isMagnified ? iconSize + (restTileHeight - restIconSize) : restTileHeight,
             tileSpacing: spacing,
             position: position,
+            dividerSpacing: dividerSpacing,
             compactWidgets: compactWidgets
         )
     }
@@ -2198,6 +2222,7 @@ private struct MagnifiedTileSlot: View {
     let isTrashDropTarget: Bool
     let sizing: TileSizing
     let magnification: TileMagnificationSlot
+    let layout: DockLayoutService
 
     var body: some View {
         let iconSize = magnification.iconSize ?? sizing.restIconSize
@@ -2213,7 +2238,8 @@ private struct MagnifiedTileSlot: View {
             isDocumentDropTarget: isDocumentDropTarget,
             isAppFolderDropTarget: isAppFolderDropTarget,
             isTrashDropTarget: isTrashDropTarget,
-            renderedTileSize: iconSize
+            renderedTileSize: iconSize,
+            layout: layout
         )
             .frame(
                 minWidth: isFlexible && isHorizontal ? size.width : nil,

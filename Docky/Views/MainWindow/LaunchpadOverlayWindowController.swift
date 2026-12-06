@@ -29,9 +29,10 @@ final class LaunchpadOverlayWindowController: NSWindowController {
 
         prepareOverlayWindow()
         observeOverlayPresentation()
-        observeMainWindow()
         observeSpaceBehavior()
+        observeMainWindow()
         observeAppActivation()
+        observeScreenConfiguration()
     }
 
     /// Cmd+Tab (and any other path that puts another app frontmost) takes
@@ -85,9 +86,27 @@ final class LaunchpadOverlayWindowController: NSWindowController {
         updateFrame()
         beginMainWindowInteraction()
         window.ignoresMouseEvents = false
+        NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
         animateWindowAlpha(to: 1)
-        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private static func displayID(for screen: NSScreen) -> UInt32? {
+        (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
+    }
+
+    private func observeScreenConfiguration() {
+        NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                let anchoredID = self.anchoredScreen.flatMap(Self.displayID(for:))
+                self.anchoredScreen = NSScreen.screens.first { Self.displayID(for: $0) == anchoredID }
+                    ?? self.screenForCursor()
+                self.updateFrame()
+                self.updateWallpaper(for: self.anchoredScreen)
+            }
+            .store(in: &cancellables)
     }
 
     private func screenForCursor() -> NSScreen? {
@@ -235,6 +254,16 @@ private struct LaunchpadDragState: Equatable {
     let frameSnapshot: [String: CGRect]
 }
 
+/// Survives removal of the expanded folder view; membership changes only
+/// after the mouse is released over the main Launchpad.
+private struct FolderExtractionDragState {
+    let app: AppTile
+    let sourceFolderID: String
+    var location: CGPoint
+    var targetIndex: Int
+    let frameSnapshot: [String: CGRect]
+}
+
 /// Preference key that aggregates per-cell frames keyed by layout id.
 /// Used by the drag handler to map the cursor to an insertion index.
 private struct LaunchpadCellFramePreference: PreferenceKey {
@@ -249,6 +278,7 @@ private struct LaunchpadOverlayView: View {
     @Bindable private var preferences = DockyPreferences.shared
     @State private var searchText = ""
     @State private var selectedEntryID: String?
+    @State private var selectedFolderEntryID: String?
     @State private var visiblePageID: String?
     /// Source of truth for vertical-mode scroll position. Tracks the
     /// entry currently anchored at the top of the viewport so we can
@@ -263,6 +293,7 @@ private struct LaunchpadOverlayView: View {
     @State private var isRenamingExpandedFolder: Bool = false
     @State private var expandedFolderRenameDraft: String = ""
     @State private var dragState: LaunchpadDragState?
+    @State private var folderExtractionDrag: FolderExtractionDragState?
     @State private var cellFrames: [String: CGRect] = [:]
     /// Tile the cursor is currently dwelling over for a potential
     /// folder-merge, plus the timer that promotes it. Reorder tracks
@@ -270,7 +301,7 @@ private struct LaunchpadOverlayView: View {
     /// one tile for `mergeDwellDuration`.
     @State private var pendingMergeHoverID: String?
     @State private var mergeDwellTask: Task<Void, Never>?
-    @FocusState private var isSearchFocused: Bool
+    @State private var isSearchFocused = false
     @FocusState private var isRenameFocused: Bool
 
     private static let launchpadGridCoordinateSpace = "launchpadGrid"
@@ -388,7 +419,7 @@ private struct LaunchpadOverlayView: View {
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
-                    ScrollViewReader { scrollProxy in
+                    Group {
                         ScrollView(.horizontal, showsIndicators: false) {
                             LazyHStack(spacing: 0) {
                                 ForEach(pages.indices, id: \.self) { pageIndex in
@@ -414,15 +445,33 @@ private struct LaunchpadOverlayView: View {
                         .padding(.top, topInset)
                         .padding(.bottom, resolvedBottomInset)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background {
+                            LaunchpadPageScrollMonitor(
+                                visiblePageID: $visiblePageID,
+                                pagePrefix: "page-",
+                                pageCount: pages.count,
+                                isEnabled: overlay.isPresented && expandedFolder == nil
+                                    && renamingFolderID == nil && dragState == nil && folderExtractionDrag == nil
+                            )
+                        }
                         .onChange(of: selectedEntryID) { selection in
                             guard let selection,
                                   let pageIndex = pageIndex(for: selection, in: pages) else { return }
-                            withAnimation(.easeInOut(duration: 0.18)) {
-                                scrollProxy.scrollTo("page-\(pageIndex)", anchor: .leading)
+                            scrollToPage(index: pageIndex, pageCount: pages.count)
+                        }
+                        .onChange(of: visiblePageID) { _ in
+                            guard expandedFolder == nil else { return }
+                            let page = pages[currentPageIndex(in: pages)]
+                            if !page.contains(where: { $0.id == selectedEntryID }) {
+                                selectedEntryID = page.first?.id
                             }
                         }
                         .onChange(of: filteredEntries.map(\.id)) { _ in
                             synchronizeSelection()
+                            if let selection = selectedEntryID,
+                               let index = pageIndex(for: selection, in: pages) {
+                                scrollToPage(index: index, pageCount: pages.count)
+                            }
                         }
                     }
                 }
@@ -475,6 +524,11 @@ private struct LaunchpadOverlayView: View {
                         rowsPerPage: pageRows,
                         isRenaming: $isRenamingExpandedFolder,
                         renameDraft: $expandedFolderRenameDraft,
+                        selectedEntryID: $selectedFolderEntryID,
+                        parentCoordinateSpace: Self.launchpadGridCoordinateSpace,
+                        onExtract: { app, location in
+                            beginFolderExtraction(app: app, folderID: folderLayoutID(for: folder), at: location)
+                        },
                         onLaunch: { app in
                             launch(app)
                         },
@@ -507,6 +561,18 @@ private struct LaunchpadOverlayView: View {
                         .allowsHitTesting(false)
                         .zIndex(5)
                 }
+                if let extraction = folderExtractionDrag {
+                    LaunchpadAppCard(
+                        app: extraction.app,
+                        cellSize: CGSize(width: cellWidth, height: cellHeight),
+                        iconSide: iconSize
+                    )
+                    .position(extraction.location)
+                    .scaleEffect(1.08)
+                    .shadow(color: .black.opacity(0.35), radius: 22, y: 12)
+                    .allowsHitTesting(false)
+                    .zIndex(5)
+                }
             }
             .coordinateSpace(name: Self.launchpadGridCoordinateSpace)
             .onPreferenceChange(LaunchpadCellFramePreference.self) { frames in
@@ -515,7 +581,9 @@ private struct LaunchpadOverlayView: View {
             .ignoresSafeArea()
             .environment(\.colorScheme, preferredColorScheme)
             .onExitCommand {
-                if isRenamingExpandedFolder {
+                if folderExtractionDrag != nil {
+                    folderExtractionDrag = nil
+                } else if isRenamingExpandedFolder {
                     cancelExpandedFolderRename()
                 } else if renamingFolderID != nil {
                     dismissRename(save: false)
@@ -526,19 +594,38 @@ private struct LaunchpadOverlayView: View {
                 }
             }
             .background {
-                LaunchpadOverlayKeyMonitor { event in
-                    handleKeyDown(event, columnCount: pageColumns, rowCount: pageRows)
-                }
+                LaunchpadOverlayInputMonitor(
+                    keyDownHandler: { event in
+                        handleKeyDown(event, columnCount: pageColumns, rowCount: pageRows)
+                    },
+                    folderDragHandler: { location, isEnded in
+                        handleFolderExtraction(
+                            at: location,
+                            isEnded: isEnded,
+                            bounds: CGRect(origin: .zero, size: proxy.size)
+                        )
+                    }
+                )
+            }
+            .onChange(of: expandedFolderID) { _ in
+                selectedFolderEntryID = expandedFolder?.apps.first.map { "app:\($0.bundleIdentifier)" }
             }
             .onAppear {
-                isSearchFocused = true
+                isSearchFocused = overlay.isPresented
                 synchronizeSelection()
             }
-            .onChange(of: overlay.isPresented) { isPresented in
+            // Reset before the controller presents its window, so a deferred
+            // SwiftUI update cannot erase the user's first typed character.
+            .onReceive(overlay.$isPresented) { isPresented in
                 if isPresented {
+                    expandedFolderID = nil
+                    cancelExpandedFolderRename()
                     searchText = ""
                     isSearchFocused = true
                     synchronizeSelection()
+                } else {
+                    isSearchFocused = false
+                    folderExtractionDrag = nil
                 }
             }
         }
@@ -849,6 +936,10 @@ private struct LaunchpadOverlayView: View {
                 .buttonStyle(.plain)
             }
         }
+        .background {
+            LaunchpadSelectionHighlight(isSelected: expandedFolder == nil && selectedEntry?.id == entry.id)
+        }
+        .accessibilityAddTraits(expandedFolder == nil && selectedEntry?.id == entry.id ? .isSelected : [])
         // Translucent placeholder in the dragged item's slot while
         // the floating copy follows the cursor.
         .opacity(isDragging ? 0.18 : 1)
@@ -898,9 +989,7 @@ private struct LaunchpadOverlayView: View {
         }
     }
 
-    /// Right-click menu for app cells. Today this is just the dock
-    /// pin/unpin toggle; future additions (show in Finder, hide app,
-    /// reveal info) plug in here.
+    /// Right-click actions also work for folder members found by search.
     @ViewBuilder
     private func appContextMenu(for app: AppTile) -> some View {
         let isPinned = TileStore.shared.isPinned(bundleIdentifier: app.bundleIdentifier)
@@ -909,6 +998,14 @@ private struct LaunchpadOverlayView: View {
                 bundleIdentifier: app.bundleIdentifier,
                 pinned: !isPinned
             )
+        }
+        if LaunchpadLayoutService.shared.layout.items.contains(where: {
+            if case .folder(let folder) = $0 { return folder.bundleIDs.contains(app.bundleIdentifier) }
+            return false
+        }) {
+            Button("Move to Launchpad") {
+                LaunchpadLayoutService.shared.removeFromFolder(bundleID: app.bundleIdentifier)
+            }
         }
     }
 
@@ -957,6 +1054,53 @@ private struct LaunchpadOverlayView: View {
         let clamped = max(0, min(adjusted, entries.count))
         entries.insert(item, at: clamped)
         return entries
+    }
+
+    private func beginFolderExtraction(app: AppTile, folderID: String, at location: CGPoint) {
+        guard folderExtractionDrag == nil else { return }
+        folderExtractionDrag = FolderExtractionDragState(
+            app: app,
+            sourceFolderID: folderID,
+            location: location,
+            targetIndex: 0,
+            frameSnapshot: cellFrames
+        )
+        dismissExpandedFolder()
+    }
+
+    private func handleFolderExtraction(at location: CGPoint, isEnded: Bool, bounds: CGRect) -> Bool {
+        guard var extraction = folderExtractionDrag else { return false }
+        extraction.location = location
+        extraction.targetIndex = resolveDropTarget(
+            at: location,
+            draggedLayoutID: "app:\(extraction.app.bundleIdentifier)",
+            currentInsertion: extraction.targetIndex,
+            frames: extraction.frameSnapshot
+        ).insertionIndex
+        guard isEnded else {
+            folderExtractionDrag = extraction
+            return true
+        }
+        folderExtractionDrag = nil
+        let layout = LaunchpadLayoutService.shared
+        guard bounds.contains(location),
+              layout.folder(withID: extraction.sourceFolderID)?.bundleIDs.contains(extraction.app.bundleIdentifier) == true else {
+            return true
+        }
+        let entries = filteredEntries
+        if !entries.isEmpty {
+            let anchor = entries[min(max(0, extraction.targetIndex), entries.count - 1)]
+            layout.moveItem(
+                id: "app:\(extraction.app.bundleIdentifier)",
+                relativeTo: layoutItemID(for: anchor),
+                position: extraction.targetIndex < entries.count ? .before : .after
+            )
+        } else {
+            layout.removeFromFolder(bundleID: extraction.app.bundleIdentifier)
+        }
+        selectedEntryID = "app:\(extraction.app.bundleIdentifier)"
+        isSearchFocused = true
+        return true
     }
 
     private func handleDragChange(layoutID: String, value: DragGesture.Value) {
@@ -1182,6 +1326,13 @@ private struct LaunchpadOverlayView: View {
             renamingFolderDraft = folder.displayName
             isRenameFocused = true
         }
+        Menu("Move App to Launchpad") {
+            ForEach(folder.apps, id: \.bundleIdentifier) { app in
+                Button(app.displayName) {
+                    LaunchpadLayoutService.shared.removeFromFolder(bundleID: app.bundleIdentifier)
+                }
+            }
+        }
         Button("Ungroup", role: .destructive) {
             LaunchpadLayoutService.shared.ungroupFolder(id: folderID)
         }
@@ -1284,6 +1435,14 @@ private struct LaunchpadOverlayView: View {
         guard !query.isEmpty else { return sortedEntries(overlay.entries) }
 
         return overlay.entries
+            .flatMap { entry -> [LaunchpadEntry] in
+                switch entry {
+                case .app:
+                    return [entry]
+                case .folder(let folder):
+                    return [entry] + folder.apps.map { .app($0) }
+                }
+            }
             .compactMap { entry -> (entry: LaunchpadEntry, score: Int)? in
                 let score = matchScore(for: entry, query: query)
                 guard score != Int.max else { return nil }
@@ -1387,11 +1546,8 @@ private struct LaunchpadOverlayView: View {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(.primary.opacity(0.7))
 
-            TextField("Search Applications", text: $searchText)
-                .textFieldStyle(.plain)
-                .font(.headline.weight(.regular))
-                .foregroundStyle(.primary.opacity(0.95))
-                .focused($isSearchFocused)
+            LaunchpadSearchField(text: $searchText, isFocused: $isSearchFocused)
+                .frame(maxWidth: .infinity)
 
             if !searchText.isEmpty {
                 Button {
@@ -1445,6 +1601,10 @@ private struct LaunchpadOverlayView: View {
         // guard, Enter while Docky is frontmost for any other reason (NSAlert,
         // settings, permissions, Cmd-Tab back) launches the first launchpad app.
         guard overlay.isPresented, event.type == .keyDown else { return false }
+        if folderExtractionDrag != nil {
+            if event.keyCode == 53 { folderExtractionDrag = nil }
+            return true
+        }
 
         // Renaming the expanded folder's title intercepts a small set of
         // keys (commit / cancel) and lets everything else fall through to
@@ -1481,6 +1641,11 @@ private struct LaunchpadOverlayView: View {
             }
         }
 
+        // Composition keys belong to the search field's input method.
+        if let editor = event.window?.firstResponder as? NSTextView, editor.hasMarkedText() {
+            return false
+        }
+
         switch event.keyCode {
         case 53:
             // Esc closes the expanded folder first; only when nothing is
@@ -1492,11 +1657,16 @@ private struct LaunchpadOverlayView: View {
             }
             return true
         case 36, 76:
-            // While a folder is expanded the user is interacting with the
-            // expanded card; let its own button taps drive launches.
-            guard expandedFolder == nil else { return false }
-            guard case .app(let app) = selectedEntry else { return false }
-            launch(app)
+            switch selectedEntry {
+            case .app(let app):
+                launch(app)
+            case .folder(let folder):
+                withAnimation(.spring(duration: 0.3, bounce: 0.15)) {
+                    expandedFolderID = folderLayoutID(for: folder)
+                }
+            case nil:
+                return false
+            }
             return true
         case 123:
             moveSelection(delta: -1)
@@ -1529,45 +1699,174 @@ private struct LaunchpadOverlayView: View {
             moveSelection(toAbsoluteIndex: Int.max)
             return true
         default:
-            return false
+            guard expandedFolder == nil else { return false }
+            return LaunchpadSearchField.recoverFocus(for: event)
         }
+    }
+
+    private var navigationEntries: [LaunchpadEntry] {
+        expandedFolder.map { $0.apps.map { .app($0) } } ?? filteredEntries
     }
 
     private var selectedEntry: LaunchpadEntry? {
-        guard let selectedEntryID else {
-            return filteredEntries.first
-        }
+        let selection = expandedFolder == nil ? selectedEntryID : selectedFolderEntryID
+        return navigationEntries.first { $0.id == selection } ?? navigationEntries.first
+    }
 
-        return filteredEntries.first { $0.id == selectedEntryID } ?? filteredEntries.first
+    private func selectEntry(_ entry: LaunchpadEntry?) {
+        if expandedFolder != nil {
+            selectedFolderEntryID = entry?.id
+        } else {
+            selectedEntryID = entry?.id
+            if overlay.isPresented { isSearchFocused = true }
+        }
     }
 
     private func synchronizeSelection() {
-        selectedEntryID = selectedEntry?.id
+        selectEntry(selectedEntry)
     }
 
     private func moveSelection(delta: Int) {
-        guard !filteredEntries.isEmpty else { return }
-
-        let currentIndex = filteredEntries.firstIndex { $0.id == selectedEntryID } ?? 0
-        let newIndex = min(max(currentIndex + delta, 0), filteredEntries.count - 1)
-        selectedEntryID = filteredEntries[newIndex].id
-        isSearchFocused = true
+        let entries = navigationEntries
+        guard !entries.isEmpty else { return }
+        let currentIndex = entries.firstIndex { $0.id == selectedEntry?.id } ?? 0
+        let newIndex = min(max(currentIndex + delta, 0), entries.count - 1)
+        selectEntry(entries[newIndex])
     }
 
     /// Like `moveSelection(delta:)` but jumps to an absolute index in
     /// the visible list. Clamped to the valid range; pass `0` for
     /// Home and `Int.max` for End.
     private func moveSelection(toAbsoluteIndex index: Int) {
-        guard !filteredEntries.isEmpty else { return }
-
-        let clamped = min(max(index, 0), filteredEntries.count - 1)
-        selectedEntryID = filteredEntries[clamped].id
-        isSearchFocused = true
+        let entries = navigationEntries
+        guard !entries.isEmpty else { return }
+        let clamped = min(max(index, 0), entries.count - 1)
+        selectEntry(entries[clamped])
     }
 
     private func launch(_ app: AppTile) {
         overlay.dismiss()
         WorkspaceService.shared.activateOrOpen(bundleIdentifier: app.bundleIdentifier)
+    }
+}
+
+/// Use the actual AppKit first responder instead of a SwiftUI focus flag
+/// that can remain set while this persistent overlay window is hidden.
+private struct LaunchpadSearchField: NSViewRepresentable {
+    @Binding var text: String
+    @Binding var isFocused: Bool
+
+    func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
+
+    func makeNSView(context: Context) -> LaunchpadSearchTextField {
+        let field = LaunchpadSearchTextField()
+        field.placeholderString = String(localized: "Search Applications")
+        field.isBezeled = false
+        field.drawsBackground = false
+        field.isEditable = true
+        field.isSelectable = true
+        field.focusRingType = .none
+        field.font = .systemFont(ofSize: NSFont.preferredFont(forTextStyle: .headline).pointSize, weight: .regular)
+        field.textColor = .labelColor.withAlphaComponent(0.95)
+        field.usesSingleLineMode = true
+        field.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        field.delegate = context.coordinator
+        return field
+    }
+
+    func updateNSView(_ field: LaunchpadSearchTextField, context: Context) {
+        context.coordinator.parent = self
+        if field.stringValue != text { field.stringValue = text }
+        field.wantsSearchFocus = isFocused
+        field.focusIfRequested()
+    }
+
+    /// Hand the original event to the field editor once, preserving keyboard
+    /// layouts, dead keys, and input methods instead of appending characters.
+    static func recoverFocus(for event: NSEvent) -> Bool {
+        guard let window = event.window,
+              event.modifierFlags.intersection([.command, .control]).isEmpty,
+              !event.modifierFlags.contains(.function) || event.keyCode == 51 || event.keyCode == 117,
+              let characters = event.characters,
+              event.keyCode == 51 || event.keyCode == 117
+                || (!characters.isEmpty && characters.unicodeScalars.allSatisfy { !CharacterSet.controlCharacters.contains($0) })
+                || (characters.isEmpty && event.modifierFlags.contains(.option)) else { return false }
+        if let editor = window.firstResponder as? NSTextView, editor.isFieldEditor { return false }
+        func findSearchField(in view: NSView) -> LaunchpadSearchTextField? {
+            if let field = view as? LaunchpadSearchTextField { return field }
+            return view.subviews.lazy.compactMap { findSearchField(in: $0) }.first
+        }
+        guard let contentView = window.contentView,
+              let field = findSearchField(in: contentView),
+              let editor = field.focusSearch() else { return false }
+        editor.interpretKeyEvents([event])
+        return true
+    }
+
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        var parent: LaunchpadSearchField
+        init(parent: LaunchpadSearchField) { self.parent = parent }
+        func controlTextDidChange(_ notification: Notification) {
+            guard let field = notification.object as? NSTextField, parent.text != field.stringValue else { return }
+            parent.text = field.stringValue
+        }
+        func controlTextDidBeginEditing(_ notification: Notification) {
+            if !parent.isFocused { parent.isFocused = true }
+        }
+        func controlTextDidEndEditing(_ notification: Notification) {
+            if parent.isFocused { parent.isFocused = false }
+        }
+    }
+}
+
+private final class LaunchpadSearchTextField: NSTextField {
+    var wantsSearchFocus = false
+    private var keyWindowObserver: NSObjectProtocol?
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let keyWindowObserver { NotificationCenter.default.removeObserver(keyWindowObserver) }
+        keyWindowObserver = nil
+        guard let window else { return }
+        window.initialFirstResponder = self
+        keyWindowObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.focusIfRequested() }
+        }
+        focusIfRequested()
+    }
+
+    func focusIfRequested() {
+        guard wantsSearchFocus, currentEditor() == nil else { return }
+        _ = focusSearch()
+    }
+
+    func focusSearch() -> NSTextView? {
+        guard let window, window.isVisible, window.isKeyWindow,
+              window.makeFirstResponder(self), let editor = currentEditor() as? NSTextView else { return nil }
+        editor.setSelectedRange(NSRange(location: editor.string.utf16.count, length: 0))
+        return editor
+    }
+
+    deinit {
+        if let keyWindowObserver { NotificationCenter.default.removeObserver(keyWindowObserver) }
+    }
+}
+
+private struct LaunchpadSelectionHighlight: View {
+    let isSelected: Bool
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 14)
+            .fill(Color.accentColor.opacity(isSelected ? 0.2 : 0))
+            .overlay {
+                RoundedRectangle(cornerRadius: 14)
+                    .strokeBorder(Color.accentColor, lineWidth: isSelected ? 3 : 0)
+            }
+            // Extend the outline below the label without changing grid spacing.
+            .padding(.bottom, -8)
+            .allowsHitTesting(false)
     }
 }
 
@@ -1810,6 +2109,9 @@ private struct ExpandedFolderOverlay: View {
     /// sees them.
     @Binding var isRenaming: Bool
     @Binding var renameDraft: String
+    @Binding var selectedEntryID: String?
+    let parentCoordinateSpace: String
+    let onExtract: (AppTile, CGPoint) -> Void
     let onLaunch: (AppTile) -> Void
     let onDismiss: () -> Void
     /// Invoked when the user commits the rename (Enter or focus loss).
@@ -1819,6 +2121,8 @@ private struct ExpandedFolderOverlay: View {
 
     @State private var visiblePageID: String?
     @State private var reorderDragState: FolderReorderDragState?
+    @State private var cardFrame: CGRect = .zero
+    @State private var isExtractingApp = false
     @State private var cellFrames: [String: CGRect] = [:]
     @FocusState private var isRenameFieldFocused: Bool
     /// See `LaunchpadOverlayView.reorderHysteresisFraction`: deadband around
@@ -1956,6 +2260,31 @@ private struct ExpandedFolderOverlay: View {
             .scrollPosition(id: $visiblePageID, anchor: .leading)
             .scrollClipDisabled()
             .frame(height: gridHeight)
+            .onChange(of: selectedEntryID) { selection in
+                guard let index = folder.apps.firstIndex(where: { "app:\($0.bundleIdentifier)" == selection }) else { return }
+                withAnimation(.easeInOut(duration: 0.22)) {
+                    visiblePageID = "folder-page-\(index / pageSize)"
+                }
+            }
+            .onChange(of: visiblePageID) { _ in
+                let index = min(currentPageIndex, pages.count - 1)
+                if !pages[index].contains(where: { "app:\($0.bundleIdentifier)" == selectedEntryID }) {
+                    selectedEntryID = pages[index].first.map { "app:\($0.bundleIdentifier)" }
+                }
+            }
+            .onChange(of: folder.apps.map(\.bundleIdentifier)) { _, ids in
+                if !ids.contains(where: { "app:\($0)" == selectedEntryID }) {
+                    selectedEntryID = ids.first.map { "app:\($0)" }
+                }
+            }
+            .background {
+                LaunchpadPageScrollMonitor(
+                    visiblePageID: $visiblePageID,
+                    pagePrefix: "folder-page-",
+                    pageCount: pages.count,
+                    isEnabled: !isRenaming && reorderDragState == nil
+                )
+            }
 
             // Only reserve indicator height when the folder actually
             // paginates; otherwise it eats vertical space and pads the
@@ -1974,6 +2303,13 @@ private struct ExpandedFolderOverlay: View {
                 .strokeBorder(.white.opacity(0.1), lineWidth: 1)
         }
         .coordinateSpace(name: Self.gridCoordinateSpace)
+        .background {
+            GeometryReader { proxy in
+                Color.clear.onChange(of: proxy.frame(in: .named(parentCoordinateSpace)), initial: true) { _, frame in
+                    cardFrame = frame
+                }
+            }
+        }
         .onPreferenceChange(LaunchpadCellFramePreference.self) { frames in
             cellFrames = frames
         }
@@ -2012,6 +2348,10 @@ private struct ExpandedFolderOverlay: View {
                             .opacity(reorderDragState?.bundleIdentifier == app.bundleIdentifier ? 0 : 1)
                     }
                     .buttonStyle(.plain)
+                    .background {
+                        LaunchpadSelectionHighlight(isSelected: selectedEntryID == "app:\(app.bundleIdentifier)")
+                    }
+                    .accessibilityAddTraits(selectedEntryID == "app:\(app.bundleIdentifier)" ? .isSelected : [])
                     .background(
                         GeometryReader { proxy in
                             Color.clear.preference(
@@ -2023,7 +2363,7 @@ private struct ExpandedFolderOverlay: View {
                     .highPriorityGesture(
                         DragGesture(
                             minimumDistance: 6,
-                            coordinateSpace: .named(Self.gridCoordinateSpace)
+                            coordinateSpace: .named(parentCoordinateSpace)
                         )
                         .onChanged { value in
                             handleFolderReorderChange(bundleIdentifier: app.bundleIdentifier, value: value)
@@ -2040,7 +2380,7 @@ private struct ExpandedFolderOverlay: View {
                                 pinned: !isPinned
                             )
                         }
-                        Button("Remove from Folder", role: .destructive) {
+                        Button("Move to Launchpad") {
                             LaunchpadLayoutService.shared.removeFromFolder(bundleID: app.bundleIdentifier)
                         }
                     }
@@ -2076,19 +2416,28 @@ private struct ExpandedFolderOverlay: View {
     }
 
     private func handleFolderReorderChange(bundleIdentifier: String, value: DragGesture.Value) {
+        guard !isExtractingApp, !cardFrame.isEmpty else { return }
+        if !cardFrame.contains(value.location),
+           let app = folder.apps.first(where: { $0.bundleIdentifier == bundleIdentifier }) {
+            isExtractingApp = true
+            reorderDragState = nil
+            onExtract(app, value.location)
+            return
+        }
+        let location = CGPoint(x: value.location.x - cardFrame.minX, y: value.location.y - cardFrame.minY)
         if reorderDragState == nil {
             guard let originIndex = folder.apps.firstIndex(where: { $0.bundleIdentifier == bundleIdentifier }) else { return }
             reorderDragState = FolderReorderDragState(
                 bundleIdentifier: bundleIdentifier,
                 originIndex: originIndex,
                 targetIndex: originIndex,
-                location: value.location,
+                location: location,
                 frameSnapshot: cellFrames
             )
         }
         guard var state = reorderDragState else { return }
-        state.location = value.location
-        state.targetIndex = folderInsertionIndex(at: value.location, draggedBundleID: bundleIdentifier, currentInsertion: state.targetIndex, frames: state.frameSnapshot)
+        state.location = location
+        state.targetIndex = folderInsertionIndex(at: location, draggedBundleID: bundleIdentifier, currentInsertion: state.targetIndex, frames: state.frameSnapshot)
         withAnimation(.spring(duration: 0.32, bounce: 0.18)) {
             reorderDragState = state
         }
@@ -2173,21 +2522,93 @@ private struct ExpandedFolderOverlay: View {
     }
 }
 
-private struct LaunchpadOverlayKeyMonitor: NSViewRepresentable {
-    let keyDownHandler: (NSEvent) -> Bool
+/// Discrete mouse wheels only report vertical deltas. Keep precise trackpad
+/// gestures on the native horizontal scroll path.
+private struct LaunchpadPageScrollMonitor: NSViewRepresentable {
+    @Binding var visiblePageID: String?
+    let pagePrefix: String
+    let pageCount: Int
+    let isEnabled: Bool
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(keyDownHandler: keyDownHandler)
+        Coordinator(parent: self)
     }
 
     func makeNSView(context: Context) -> NSView {
         let view = NSView(frame: .zero)
-        context.coordinator.start()
+        context.coordinator.start(in: view)
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        context.coordinator.parent = self
+    }
+
+    static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
+        coordinator.stop()
+    }
+
+    final class Coordinator {
+        var parent: LaunchpadPageScrollMonitor
+        private var eventMonitor: Any?
+        private var lastScrollTimestamp: TimeInterval?
+
+        init(parent: LaunchpadPageScrollMonitor) {
+            self.parent = parent
+        }
+
+        func start(in view: NSView) {
+            guard eventMonitor == nil else { return }
+            eventMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self, weak view] event in
+                guard let self, let view,
+                      self.parent.isEnabled, self.parent.pageCount > 1,
+                      let window = view.window, window.isVisible, event.window === window,
+                      view.bounds.contains(view.convert(event.locationInWindow, from: nil)),
+                      !event.hasPreciseScrollingDeltas,
+                      abs(event.scrollingDeltaY) > abs(event.scrollingDeltaX) else { return event }
+
+                // Consume repeated ticks during the page animation so a single
+                // wheel movement doesn't skip several pages.
+                if let last = self.lastScrollTimestamp, event.timestamp - last < 0.22 {
+                    return nil
+                }
+                self.lastScrollTimestamp = event.timestamp
+                let current = self.parent.visiblePageID
+                    .flatMap { Int($0.dropFirst(self.parent.pagePrefix.count)) } ?? 0
+                let direction = event.scrollingDeltaY < 0 ? 1 : -1
+                let index = max(0, min(current + direction, self.parent.pageCount - 1))
+                withAnimation(.easeInOut(duration: 0.22)) {
+                    self.parent.visiblePageID = "\(self.parent.pagePrefix)\(index)"
+                }
+                return nil
+            }
+        }
+
+        func stop() {
+            guard let eventMonitor else { return }
+            NSEvent.removeMonitor(eventMonitor)
+            self.eventMonitor = nil
+        }
+    }
+}
+
+private struct LaunchpadOverlayInputMonitor: NSViewRepresentable {
+    let keyDownHandler: (NSEvent) -> Bool
+    let folderDragHandler: (CGPoint, Bool) -> Bool
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(keyDownHandler: keyDownHandler, folderDragHandler: folderDragHandler)
+    }
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView(frame: .zero)
+        context.coordinator.start(in: view)
         return view
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {
         context.coordinator.keyDownHandler = keyDownHandler
+        context.coordinator.folderDragHandler = folderDragHandler
     }
 
     static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
@@ -2196,17 +2617,24 @@ private struct LaunchpadOverlayKeyMonitor: NSViewRepresentable {
 
     final class Coordinator {
         var keyDownHandler: (NSEvent) -> Bool
+        var folderDragHandler: (CGPoint, Bool) -> Bool
         private var eventMonitor: Any?
 
-        init(keyDownHandler: @escaping (NSEvent) -> Bool) {
+        init(keyDownHandler: @escaping (NSEvent) -> Bool, folderDragHandler: @escaping (CGPoint, Bool) -> Bool) {
             self.keyDownHandler = keyDownHandler
+            self.folderDragHandler = folderDragHandler
         }
 
-        func start() {
+        func start(in view: NSView) {
             guard eventMonitor == nil else { return }
-            eventMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                guard let self else { return event }
-                return self.keyDownHandler(event) ? nil : event
+            eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDragged, .leftMouseUp]) { [weak self, weak view] event in
+                guard let self, let view, let window = view.window, window.isVisible, event.window === window else { return event }
+                if event.type == .keyDown {
+                    return self.keyDownHandler(event) ? nil : event
+                }
+                let point = view.convert(event.locationInWindow, from: nil)
+                let location = CGPoint(x: point.x, y: view.isFlipped ? point.y : view.bounds.height - point.y)
+                return self.folderDragHandler(location, event.type == .leftMouseUp) ? nil : event
             }
         }
 
