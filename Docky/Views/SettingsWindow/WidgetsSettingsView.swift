@@ -27,13 +27,13 @@ struct WidgetsSettingsView: View {
             unlockedContent
         }
         .formStyle(.grouped)
-        .navigationTitle("Widget Store")
+        .navigationTitle(String(localized: "Widget Store"))
         .onAppear {
             refresh()
             loadMarketplace()
         }
         .confirmationDialog(
-            "Delete this widget?",
+            String(localized: "Delete this widget?"),
             isPresented: deletionDialogBinding,
             presenting: bundleURLPendingDeletion
         ) { url in
@@ -48,7 +48,7 @@ struct WidgetsSettingsView: View {
             Text("\(url.lastPathComponent) will be removed from disk. It will keep running until you restart Docky.")
         }
         .alert(
-            "Could not install widget",
+            String(localized: "Could not install widget"),
             isPresented: installErrorBinding,
             presenting: installErrorMessage
         ) { _ in
@@ -186,13 +186,13 @@ struct WidgetsSettingsView: View {
                 )
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(widget.title)
+                Text(Bundle.main.localizedString(forKey: widget.title, value: nil, table: nil))
                     .font(.headline)
                 Text("\(widget.author) • \(widget.version)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 if let description = widget.description, !description.isEmpty {
-                    Text(description)
+                    Text(Bundle.main.localizedString(forKey: description, value: nil, table: nil))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
@@ -357,7 +357,7 @@ struct WidgetsSettingsView: View {
                     identifier: url.lastPathComponent,
                     displayName: url.deletingPathExtension().lastPathComponent,
                     systemImageName: "exclamationmark.triangle",
-                    author: "Unknown",
+                    author: String(localized: "Unknown"),
                     version: "—",
                     status: .failed(failure.localizedReason)
                 ))
@@ -367,7 +367,7 @@ struct WidgetsSettingsView: View {
                     identifier: url.lastPathComponent,
                     displayName: url.deletingPathExtension().lastPathComponent,
                     systemImageName: "puzzlepiece.extension",
-                    author: "Unknown",
+                    author: String(localized: "Unknown"),
                     version: "—",
                     status: .needsRestart
                 ))
@@ -380,7 +380,7 @@ struct WidgetsSettingsView: View {
             combined.append(WidgetEntry(
                 bundleURL: registration.bundleURL,
                 identifier: registration.metadata.identifier,
-                displayName: registration.metadata.displayName + " (file missing)",
+                displayName: registration.metadata.displayName + String(localized: " (file missing)"),
                 systemImageName: registration.metadata.systemImageName,
                 author: registration.metadata.author,
                 version: registration.metadata.version,
@@ -393,7 +393,7 @@ struct WidgetsSettingsView: View {
 
     private func installWidget() {
         let panel = NSOpenPanel()
-        panel.title = "Install Widget"
+        panel.title = String(localized: "Install Widget")
         panel.allowsMultipleSelection = false
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
@@ -481,8 +481,8 @@ private struct WidgetEntry: Identifiable {
         var badgeText: String? {
             switch self {
             case .loaded: nil
-            case .needsRestart: "Needs Restart"
-            case .failed: "Failed to Load"
+            case .needsRestart: String(localized: "Needs Restart")
+            case .failed: String(localized: "Failed to Load")
             }
         }
 

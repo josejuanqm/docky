@@ -222,7 +222,7 @@ private final class MissingExternalWidgetPlaceholderView: NSView {
         wantsLayer = true
         layer?.backgroundColor = NSColor.secondarySystemFill.cgColor
 
-        let label = NSTextField(labelWithString: "Missing widget: \(identifier)")
+        let label = NSTextField(labelWithString: String(localized: "Missing widget: \(identifier)"))
         label.font = .systemFont(ofSize: 11)
         label.textColor = .secondaryLabelColor
         label.translatesAutoresizingMaskIntoConstraints = false

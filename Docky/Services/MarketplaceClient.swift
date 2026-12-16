@@ -161,13 +161,13 @@ enum MarketplaceError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .http(let code):
-            "Marketplace responded with HTTP \(code)."
+            String(localized: "Marketplace responded with HTTP \(code).")
         case .unzipFailed(let code):
-            "Couldn't unzip the widget archive (exit code \(code))."
+            String(localized: "Couldn't unzip the widget archive (exit code \(code)).")
         case .bundleMissing:
-            "The downloaded archive doesn't contain a .dockywidget bundle."
+            String(localized: "The downloaded archive doesn't contain a .dockywidget bundle.")
         case .sha256Mismatch(let expected, let actual):
-            "Download SHA-256 mismatch.\nExpected: \(expected)\nGot: \(actual)"
+            String(localized: "Download SHA-256 mismatch.\nExpected: \(expected)\nGot: \(actual)")
         }
     }
 }

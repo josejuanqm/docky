@@ -5,6 +5,7 @@
 
 import AppKit
 import AVKit
+import Combine
 import SwiftUI
 
 private struct PermissionsWindowFramePreference: Equatable {
@@ -24,6 +25,7 @@ struct PermissionsView: View {
     @ObservedObject private var service = PermissionsService.shared
     @State private var currentIndex = 0
     @State private var isDismissing = false
+    @State private var isRequesting = false
 
     let steps: [Permission]
     let topBarAdjustment: CGFloat
@@ -54,26 +56,15 @@ struct PermissionsView: View {
                     )
             }
         )
-        .onAppear {
-            service.refresh()
-        }
         .onPreferenceChange(PermissionsWindowFramePreferenceKey.self) { preference in
             guard !preference.frame.isEmpty else { return }
             onWindowFrameChange(preference.frame)
         }
-        .task(id: currentIndex) {
-            if (step == .finderAutomation || step == .location), status == .notDetermined {
-                _ = await service.requestPermission(for: step)
-            }
-
-            if step == .systemEventsAutomation,
-               status == .notDetermined,
-               service.status(for: .accessibility) == .granted {
-                _ = await service.requestPermission(for: step)
-            }
-
-            await pollUntilAdvance()
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            refreshCurrentStep()
         }
+        .onChange(of: status) { _ in advanceIfReady() }
+        .task(id: currentIndex) { advanceIfReady() }
     }
 
     private var cardView: some View {
@@ -262,13 +253,14 @@ struct PermissionsView: View {
 
     private var footer: some View {
         HStack(spacing: 12) {
-            Button("Re-check") { service.refresh() }
+            Button("Re-check") { refreshCurrentStep() }
                 .onboardingButtonStyle()
 
             Spacer()
 
             if status == .granted {
                 Button(primaryActionTitle) { advance() }
+                    .disabled(isRequesting)
                     .keyboardShortcut(.return)
                     .onboardingButtonStyle()
             }
@@ -277,6 +269,7 @@ struct PermissionsView: View {
 
     private var skipButton: some View {
         Button("Skip") { skipCurrentStep() }
+            .disabled(isRequesting)
             .buttonStyle(.plain)
             .padding(9)
             .background(Color(nsColor: .controlBackgroundColor), in: .capsule)
@@ -299,11 +292,11 @@ struct PermissionsView: View {
 
     private var grantMethodLabel: String? {
         switch grantMethod {
-        case .fullDiskAccess: return "Full Disk Access"
-        case .automation: return "Automation"
-        case .accessibility: return "Accessibility"
-        case .screenCapture: return "Screen Recording"
-        case .location: return "Location"
+        case .fullDiskAccess: return String(localized: "Full Disk Access")
+        case .automation: return String(localized: "Automation")
+        case .accessibility: return String(localized: "Accessibility")
+        case .screenCapture: return String(localized: "Screen Recording")
+        case .location: return String(localized: "Location")
         case .none: return nil
         }
     }
@@ -312,10 +305,18 @@ struct PermissionsView: View {
     private var requestButton: some View {
         if step == .finderAutomation || step == .systemEventsAutomation || step == .screenCapture || step == .location {
             Button(requestButtonTitle) {
+                guard !isRequesting, !isDismissing else { return }
+                let requestedPermission = step
+                isRequesting = true
                 Task {
-                    _ = await service.requestPermission(for: step)
+                    defer {
+                        isRequesting = false
+                        advanceIfReady()
+                    }
+                    _ = await service.requestPermission(for: requestedPermission)
                 }
             }
+            .disabled(isRequesting)
             .onboardingButtonStyle()
         }
     }
@@ -342,40 +343,40 @@ struct PermissionsView: View {
     private var systemSettingsButtonTitle: String {
         switch step {
         case .finderAutomation:
-            return "Open System Settings (Automation)"
+            return String(localized: "Open System Settings (Automation)")
         case .systemEventsAutomation:
-            return "Open System Settings (Automation)"
+            return String(localized: "Open System Settings (Automation)")
         case .userFolders:
-            return "Open System Settings (Full Disk Access)"
+            return String(localized: "Open System Settings (Full Disk Access)")
         case .accessibility:
-            return "Open System Settings (Accessibility)"
+            return String(localized: "Open System Settings (Accessibility)")
         case .screenCapture:
-            return "Open System Settings (Screen Recording)"
+            return String(localized: "Open System Settings (Screen Recording)")
         case .location:
-            return "Open System Settings (Location Services)"
+            return String(localized: "Open System Settings (Location Services)")
         case .calendar:
-            return "Open System Settings (Calendars)"
+            return String(localized: "Open System Settings (Calendars)")
         case .reminders:
-            return "Open System Settings (Reminders)"
+            return String(localized: "Open System Settings (Reminders)")
         }
     }
 
     private var requestButtonTitle: String {
         switch step {
         case .finderAutomation:
-            return "Request Finder Access"
+            return String(localized: "Request Finder Access")
         case .systemEventsAutomation:
-            return "Request System Events Access"
+            return String(localized: "Request System Events Access")
         case .screenCapture:
-            return "Request Screen Recording Access"
+            return String(localized: "Request Screen Recording Access")
         case .location:
-            return "Request Location Access"
+            return String(localized: "Request Location Access")
         case .calendar:
-            return "Request Calendar Access"
+            return String(localized: "Request Calendar Access")
         case .reminders:
-            return "Request Reminders Access"
+            return String(localized: "Request Reminders Access")
         case .userFolders, .accessibility:
-            return "Request Access"
+            return String(localized: "Request Access")
         }
     }
 
@@ -396,52 +397,32 @@ struct PermissionsView: View {
     }
 
     private var primaryActionTitle: String {
-        isLastStep ? "Continue" : "Next"
+        isLastStep ? String(localized: "Continue") : String(localized: "Next")
     }
 
     private func advance() {
+        guard !isRequesting, !isDismissing else { return }
         if isLastStep {
             dismissOnboarding()
         } else {
             currentIndex += 1
-            openNextStepSystemSettings()
         }
     }
 
     private func skipCurrentStep() {
+        guard !isRequesting, !isDismissing else { return }
         service.markPermissionSkipped(step)
         advance()
     }
 
-    private func openNextStepSystemSettings() {
-        guard !isDismissing else { return }
-
-        let nextStep = step
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(120))
-            guard !isDismissing, self.step == nextStep else { return }
-            onOpenSystemSettings(nextStep)
-        }
+    private func refreshCurrentStep() {
+        guard !isRequesting, !isDismissing else { return }
+        service.refresh(step)
     }
 
     private func advanceIfReady() {
-        guard status == .granted else { return }
+        guard !isRequesting, !isDismissing, status == .granted else { return }
         advance()
-    }
-
-    private func pollUntilAdvance() async {
-        advanceIfReady()
-
-        while !Task.isCancelled {
-            try? await Task.sleep(for: .seconds(1))
-            guard !Task.isCancelled else { return }
-
-            service.refresh()
-            if status == .granted {
-                advance()
-                return
-            }
-        }
     }
 
     private var heroGradient: [Color] {
@@ -489,32 +470,32 @@ struct PermissionsView: View {
     private var stepSummary: String {
         switch status {
         case .granted:
-            return "This permission is already enabled. You can continue when ready."
+            return String(localized: "This permission is already enabled. You can continue when ready.")
         case .denied:
-            return "macOS has this disabled right now. Open System Settings, enable it, then come back and re-check."
+            return String(localized: "macOS has this disabled right now. Open System Settings, enable it, then come back and re-check.")
         case .notDetermined:
-            return "Docky will guide you through the fastest way to enable this on your Mac."
+            return String(localized: "Docky will guide you through the fastest way to enable this on your Mac.")
         }
     }
 
     private var mediaCaption: String {
         switch step {
         case .userFolders:
-            return "Preview pinned folders instantly"
+            return String(localized: "Preview pinned folders instantly")
         case .finderAutomation:
-            return "Reveal and manage files in Finder"
+            return String(localized: "Reveal and manage files in Finder")
         case .accessibility:
-            return "Control interface actions smoothly"
+            return String(localized: "Control interface actions smoothly")
         case .systemEventsAutomation:
-            return "Run curated menu actions quickly"
+            return String(localized: "Run curated menu actions quickly")
         case .screenCapture:
-            return "Capture live window previews"
+            return String(localized: "Capture live window previews")
         case .location:
-            return "Show local weather in the dock"
+            return String(localized: "Show local weather in the dock")
         case .calendar:
-            return "Show upcoming events in the dock"
+            return String(localized: "Show upcoming events in the dock")
         case .reminders:
-            return "Show open tasks in the dock"
+            return String(localized: "Show open tasks in the dock")
         }
     }
 
@@ -537,18 +518,18 @@ struct PermissionsView: View {
 
     private var bottomSummary: String {
         if step == .finderAutomation {
-            return "Finder access can be requested here now, so reveal-in-Finder and Trash actions work without waiting for the first macOS prompt."
+            return String(localized: "Finder access can be requested here now, so reveal-in-Finder and Trash actions work without waiting for the first macOS prompt.")
         }
 
         if step == .systemEventsAutomation {
-            return "System Events access can be requested here now for curated menu-click actions. Accessibility should be enabled too, since UI scripting depends on both permissions."
+            return String(localized: "System Events access can be requested here now for curated menu-click actions. Accessibility should be enabled too, since UI scripting depends on both permissions.")
         }
 
         if step.isRequiredAtLaunch {
-            return "This permission unlocks a core Docky feature, but you can skip it for now and grant it later."
+            return String(localized: "This permission unlocks a core Docky feature, but you can skip it for now and grant it later.")
         }
 
-        return "This permission unlocks an optional feature and can be granted later from Settings."
+        return String(localized: "This permission unlocks an optional feature and can be granted later from Settings.")
     }
 
     private var statusBadge: some View {
@@ -567,11 +548,11 @@ struct PermissionsView: View {
     private var statusLabel: String {
         switch status {
         case .granted:
-            return "Granted"
+            return String(localized: "Granted")
         case .denied:
-            return "Needs Attention"
+            return String(localized: "Needs Attention")
         case .notDetermined:
-            return "Not Yet Granted"
+            return String(localized: "Not Yet Granted")
         }
     }
 

@@ -87,7 +87,7 @@ final class ActionExecutionService {
         switch await AppleScriptService.shared.runCatalogScript(
             source: resolvedSource,
             permissionRequirements: action.permissions.map(\.permission),
-            actionTitle: action.title,
+            actionTitle: Bundle.main.localizedString(forKey: action.title, value: nil, table: nil),
             targetApp: action.targetApp
         ) {
         case .success:
@@ -125,7 +125,7 @@ final class ActionExecutionService {
             }
 
             if PermissionsService.shared.status(for: permission) != .granted {
-                PermissionsService.shared.presentPermissionAlert(for: permission, actionTitle: action.title)
+                PermissionsService.shared.presentPermissionAlert(for: permission, actionTitle: Bundle.main.localizedString(forKey: action.title, value: nil, table: nil))
                 return false
             }
         }

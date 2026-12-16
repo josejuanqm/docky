@@ -9,6 +9,7 @@
 //
 
 import AppKit
+import Darwin
 import UniformTypeIdentifiers
 
 final class IconCacheService {
@@ -131,9 +132,40 @@ final class IconCacheService {
     func icon(forFileURL url: URL) -> NSImage {
         let key = "path:\(url.path)" as NSString
         if let cached = cache.object(forKey: key) { return cached }
-        let image = Self.workspaceIcon(forFile: url.path)
+        let image = documentIcon(for: url) ?? Self.workspaceIcon(forFile: url.path)
         cache.setObject(image, forKey: key)
         return image
+    }
+
+    // IconServices can return a 32px document icon scaled into every advertised
+    // representation. Use the current handler's original resource, while
+    // preserving file-specific custom icons and special folder icons.
+    private func documentIcon(for url: URL) -> NSImage? {
+        guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .contentTypeKey]),
+              values.isRegularFile == true else { return nil }
+        var finderInfo = [UInt8](repeating: 0, count: 32)
+        let count = getxattr(url.path, "com.apple.FinderInfo", &finderInfo, finderInfo.count, 0, 0)
+        guard count >= 0 || errno == ENOATTR else { return nil }
+        // kHasCustomIcon is 0x0400 in the big-endian Finder flags at byte 8.
+        guard count < 10 || finderInfo[8] & 0x04 == 0 else { return nil }
+        guard let appURL = NSWorkspace.shared.urlForApplication(toOpen: url),
+              let bundle = Bundle(url: appURL),
+              let types = bundle.object(forInfoDictionaryKey: "CFBundleDocumentTypes") as? [[String: Any]] else { return nil }
+
+        for type in types {
+            let extensions = type["CFBundleTypeExtensions"] as? [String] ?? []
+            let identifiers = type["LSItemContentTypes"] as? [String] ?? []
+            guard extensions.contains(where: { $0.caseInsensitiveCompare(url.pathExtension) == .orderedSame })
+                    || values.contentType.map({ identifiers.contains($0.identifier) }) == true,
+                  let name = type["CFBundleTypeIconFile"] as? String else { continue }
+            let file = name as NSString
+            let ext = file.pathExtension.isEmpty ? "icns" : file.pathExtension
+            guard let resource = bundle.url(forResource: file.deletingPathExtension, withExtension: ext),
+                  let image = image(forImageFileURL: resource) else { continue }
+            image.size = NSSize(width: Self.normalizedIconExtent, height: Self.normalizedIconExtent)
+            return image
+        }
+        return nil
     }
 
     func preloadIcon(forBundleIdentifier bundleIdentifier: String, fileURL: URL) {

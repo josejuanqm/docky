@@ -156,7 +156,7 @@ struct AppIconsSettingsView: View {
             let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleIdentifier)
             let displayName = appURL.map { FileManager.default.displayName(atPath: $0.path) } ?? bundleIdentifier
             let subtitle = appURL == nil
-                ? "\(bundleIdentifier) • App not currently found on disk"
+                ? String(localized: "\(bundleIdentifier) • App not currently found on disk")
                 : bundleIdentifier
 
             return AppIconSettingsEntry(
@@ -445,8 +445,8 @@ private struct TrashIconOverrideRow: View {
                         .font(.headline)
 
                     Text(state == .empty
-                         ? "Shown when the Trash is empty."
-                         : "Shown when the Trash has items.")
+                         ? String(localized: "Shown when the Trash is empty.")
+                         : String(localized: "Shown when the Trash has items."))
                         .foregroundStyle(.secondary)
                         .font(.caption)
 
