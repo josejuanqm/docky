@@ -13451,6 +13451,16 @@
           }
         }
       }
+    },
+    "Quick Look" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "快速查看"
+          }
+        }
+      }
     }
   },
   "version" : "1.1"
