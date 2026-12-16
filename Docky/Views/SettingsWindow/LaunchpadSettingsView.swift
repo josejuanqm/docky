@@ -284,7 +284,7 @@ struct LaunchpadSettingsView: View {
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
         panel.canChooseFiles = true
-        panel.prompt = "Choose Image"
+        panel.prompt = String(localized: "Choose Image")
         panel.directoryURL = startingDirectoryForBackgroundImagePicker()
 
         // The launchpad overlay (`.mainMenu + 1`) and the launchpad

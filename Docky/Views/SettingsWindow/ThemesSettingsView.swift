@@ -99,7 +99,7 @@ struct ThemesSettingsView: View {
         }
         .formStyle(.grouped)
         .confirmationDialog(
-            "Delete this theme?",
+            String(localized: "Delete this theme?"),
             isPresented: deletionDialogBinding,
             presenting: themeIDPendingDeletion
         ) { id in
@@ -114,7 +114,7 @@ struct ThemesSettingsView: View {
             Text("The theme bundle will be removed from disk. This cannot be undone.")
         }
         .alert(
-            "Could not import theme",
+            String(localized: "Could not import theme"),
             isPresented: importErrorBinding,
             presenting: importErrorMessage
         ) { _ in
@@ -131,7 +131,7 @@ struct ThemesSettingsView: View {
         HStack(spacing: 12) {
             ThemePreviewBadge(manifest: manifest)
             VStack(alignment: .leading, spacing: 2) {
-                Text(manifest.name)
+                Text(Bundle.main.localizedString(forKey: manifest.name, value: nil, table: nil))
                     .font(.headline)
                 if let author = manifest.author, !author.isEmpty {
                     Text("by \(author)")
@@ -154,7 +154,7 @@ struct ThemesSettingsView: View {
             ThemePreviewBadge(manifest: theme.manifest)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
-                    Text(theme.manifest.name)
+                    Text(Bundle.main.localizedString(forKey: theme.manifest.name, value: nil, table: nil))
                         .font(.headline)
                     if isActive {
                         Text("Active")
@@ -179,7 +179,7 @@ struct ThemesSettingsView: View {
                         .foregroundStyle(.secondary)
                 }
                 if let description = theme.manifest.description, !description.isEmpty {
-                    Text(description)
+                    Text(Bundle.main.localizedString(forKey: description, value: nil, table: nil))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
@@ -218,7 +218,7 @@ struct ThemesSettingsView: View {
 
     private func importTheme() {
         let panel = NSOpenPanel()
-        panel.title = "Import Theme"
+        panel.title = String(localized: "Import Theme")
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
         panel.canChooseFiles = true
@@ -235,7 +235,7 @@ struct ThemesSettingsView: View {
 
     private func exportTheme() {
         let panel = NSSavePanel()
-        panel.title = "Export Theme"
+        panel.title = String(localized: "Export Theme")
         panel.nameFieldStringValue = defaultExportName()
         panel.allowedContentTypes = ThemesSettingsView.importContentTypes
         panel.canCreateDirectories = true
@@ -256,11 +256,11 @@ struct ThemesSettingsView: View {
 
     private func defaultExportName() -> String {
         if let active = manager.activeManifest {
-            return "\(active.name) Copy.dockytheme"
+            return String(localized: "\(active.name) Copy.dockytheme")
         }
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd"
-        return "My Docky Theme \(formatter.string(from: Date())).dockytheme"
+        return String(localized: "My Docky Theme \(formatter.string(from: Date())).dockytheme")
     }
 
     private var deletionDialogBinding: Binding<Bool> {

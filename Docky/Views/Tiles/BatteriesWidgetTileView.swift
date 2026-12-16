@@ -159,7 +159,7 @@ struct BatteriesWidgetTileView: View {
                 }
             }
 
-            Text(batteries.isLoading ? "Loading Batteries" : "No Battery Data")
+            Text(batteries.isLoading ? String(localized: "Loading Batteries") : String(localized: "No Battery Data"))
                 .font(.system(size: layout.titleFontSize, weight: .semibold))
                 .foregroundStyle(Color.primary.opacity(0.96))
                 .multilineTextAlignment(.center)

@@ -51,7 +51,7 @@ struct ProfilesSettingsView: View {
     }
 
     private func addProfile() {
-        let baseName = "Profile"
+        let baseName = String(localized: "Profile")
         let existingNames = Set(profileService.profiles.map(\.name))
         var name = baseName
         var counter = 1
@@ -181,11 +181,11 @@ private struct ProfileRow: View {
     private func duplicate() {
         let base = profile.name
         let existingNames = Set(profileService.profiles.map(\.name))
-        var name = "\(base) Copy"
+        var name = String(localized: "\(base) Copy")
         var counter = 1
         while existingNames.contains(name) {
             counter += 1
-            name = "\(base) Copy \(counter)"
+            name = String(localized: "\(base) Copy \(counter)")
         }
         profileService.createProfile(
             name: name,
@@ -300,20 +300,20 @@ private struct TimeOfDayTriggerEditor: View {
     @Bindable private var profileService = ProfileService.shared
 
     private static let weekdays: [(symbol: String, label: String)] = [
-        (symbol: "1", label: "Sun"),
-        (symbol: "2", label: "Mon"),
-        (symbol: "3", label: "Tue"),
-        (symbol: "4", label: "Wed"),
-        (symbol: "5", label: "Thu"),
-        (symbol: "6", label: "Fri"),
-        (symbol: "7", label: "Sat")
+        (symbol: "1", label: String(localized: "Sun")),
+        (symbol: "2", label: String(localized: "Mon")),
+        (symbol: "3", label: String(localized: "Tue")),
+        (symbol: "4", label: String(localized: "Wed")),
+        (symbol: "5", label: String(localized: "Thu")),
+        (symbol: "6", label: String(localized: "Fri")),
+        (symbol: "7", label: String(localized: "Sat"))
     ]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 DatePicker(
-                    "From",
+                    String(localized: "From"),
                     selection: startBinding,
                     displayedComponents: .hourAndMinute
                 )
@@ -324,7 +324,7 @@ private struct TimeOfDayTriggerEditor: View {
                     .font(.caption)
 
                 DatePicker(
-                    "To",
+                    String(localized: "To"),
                     selection: endBinding,
                     displayedComponents: .hourAndMinute
                 )
@@ -437,7 +437,7 @@ private struct FrontmostAppTriggerEditor: View {
     }
 
     private var displayLabel: String {
-        if model.bundleIdentifier.isEmpty { return "Pick app…" }
+        if model.bundleIdentifier.isEmpty { return String(localized: "Pick app…") }
         if let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: model.bundleIdentifier) {
             return FileManager.default.displayName(atPath: app.path)
         }
@@ -503,7 +503,7 @@ private struct SpaceTriggerEditor: View {
     }
 
     private var displayLabel: String {
-        if model.bundleIdentifier.isEmpty { return "Pick app…" }
+        if model.bundleIdentifier.isEmpty { return String(localized: "Pick app…") }
         if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: model.bundleIdentifier) {
             return FileManager.default.displayName(atPath: url.path)
         }

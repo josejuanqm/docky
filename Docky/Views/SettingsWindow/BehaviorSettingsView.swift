@@ -45,7 +45,7 @@ struct BehaviorSettingsView: View {
         }
         .formStyle(.grouped)
         .confirmationDialog(
-            "Reset behavior settings?",
+            String(localized: "Reset behavior settings?"),
             isPresented: $isShowingResetConfirmation
         ) {
             Button("Reset Behavior", role: .destructive) {
@@ -507,7 +507,7 @@ struct BehaviorSettingsView: View {
                     .labelsHidden()
 
                     Text(preferences.widgetHoverPreviewDelay == 0
-                        ? "Off"
+                        ? String(localized: "Off")
                         : "\(String(format: "%.2f", preferences.widgetHoverPreviewDelay)) s")
                         .foregroundStyle(.secondary)
                         .frame(width: 56, alignment: .trailing)
@@ -615,10 +615,10 @@ struct BehaviorSettingsView: View {
 
     private func spanTitle(for span: TileSpan) -> String {
         switch span {
-        case .one: "Small"
-        case .two: "Medium"
-        case .three: "Large"
-        case .four: "Extra Large"
+        case .one: String(localized: "Small")
+        case .two: String(localized: "Medium")
+        case .three: String(localized: "Large")
+        case .four: String(localized: "Extra Large")
         }
     }
 

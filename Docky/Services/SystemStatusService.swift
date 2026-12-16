@@ -262,19 +262,19 @@ struct SystemStatusSnapshot: Equatable {
             SystemStatusMetricSnapshot(
                 kind: .cpu,
                 primaryText: Self.percentText(cpuUsagePercent),
-                secondaryText: "CPU",
+                secondaryText: String(localized: "CPU"),
                 progress: min(1, max(0, cpuUsagePercent / 100))
             ),
             SystemStatusMetricSnapshot(
                 kind: .memory,
                 primaryText: Self.percentText(memoryUsagePercent),
-                secondaryText: "MEM",
+                secondaryText: String(localized: "Memory"),
                 progress: min(1, max(0, memoryUsagePercent / 100))
             ),
             SystemStatusMetricSnapshot(
                 kind: .network,
                 primaryText: Self.compactRateText(totalNetworkBytesPerSecond),
-                secondaryText: "NET",
+                secondaryText: String(localized: "Network"),
                 progress: Self.networkProgress(totalNetworkBytesPerSecond)
             ),
         ]

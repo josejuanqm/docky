@@ -116,7 +116,7 @@ struct FeedbackSettingsView: View {
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
         panel.canChooseFiles = true
-        panel.prompt = "Attach"
+        panel.prompt = String(localized: "Attach")
         guard panel.runModal() == .OK, let url = panel.url else { return }
         attachmentURL = url
     }
@@ -133,7 +133,7 @@ struct FeedbackSettingsView: View {
             )
             present(items: [feedbackText as NSString, bundleURL as NSURL])
         } catch {
-            errorMessage = "Could not build feedback bundle: \(error.localizedDescription)"
+            errorMessage = String(localized: "Could not build feedback bundle: \(error.localizedDescription)")
         }
     }
 

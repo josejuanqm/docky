@@ -142,9 +142,9 @@ struct WeatherWidgetSettingsContent: View {
 
     private var currentLocationDisplayName: String {
         if isConfigured {
-            return configuredName ?? "Custom Location"
+            return configuredName ?? String(localized: "Custom Location")
         }
-        return "Current Location"
+        return String(localized: "Current Location")
     }
 
     private func loadCurrentSelection() {
@@ -243,7 +243,7 @@ enum WeatherLocationSearch {
             let placemark = item.placemark
             let coordinate = placemark.coordinate
 
-            let name = placemark.locality ?? item.name ?? placemark.name ?? "Location"
+            let name = placemark.locality ?? item.name ?? placemark.name ?? String(localized: "Location")
 
             var parts: [String] = []
             if let admin = placemark.administrativeArea, admin != name {

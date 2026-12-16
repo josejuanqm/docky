@@ -32,7 +32,7 @@ final class MenuCatalogService: ObservableObject {
             let menusDocument: CatalogMenusDocument = try loadJSON(named: "menus", subdirectory: "MenuCatalog")
             apply(actionsDocument: actionsDocument, menusDocument: menusDocument)
         } catch {
-            diagnostics = ["Failed to load menu catalog: \(error.localizedDescription)"]
+            diagnostics = [String(localized: "Failed to load menu catalog: \(error.localizedDescription)")]
             logDiagnostics()
         }
     }
@@ -47,7 +47,7 @@ final class MenuCatalogService: ObservableObject {
 
         let tileType = tileType(for: tile)
         guard let menu = menusByTileType[tileType] else {
-            record("Missing menu definition for tile type '\(tileType.rawValue)'.")
+            record(String(localized: "Missing menu definition for tile type '\(tileType.rawValue)'."))
             return nil
         }
 
@@ -62,22 +62,22 @@ final class MenuCatalogService: ObservableObject {
         for package in actionsDocument.packages {
             packageSummaries.append(CatalogPackageSummary(
                 id: package.id,
-                title: package.title,
+                title: Bundle.main.localizedString(forKey: package.title, value: nil, table: nil),
                 author: package.author,
                 version: package.version,
-                reviewStatus: package.reviewStatus,
-                description: package.description,
+                reviewStatus: Bundle.main.localizedString(forKey: package.reviewStatus, value: nil, table: nil),
+                description: package.description.map { Bundle.main.localizedString(forKey: $0, value: nil, table: nil) },
                 actionCount: package.actions.count
             ))
 
             for action in package.actions {
                 if resolvedActions[action.id] != nil {
-                    localDiagnostics.append("Duplicate action id '\(action.id)' in package '\(package.id)'.")
+                    localDiagnostics.append(String(localized: "Duplicate action id '\(action.id)' in package '\(package.id)'."))
                     continue
                 }
 
                 if let error = validate(action: action) {
-                    localDiagnostics.append("Action '\(action.id)' rejected: \(error)")
+                    localDiagnostics.append(String(localized: "Action '\(action.id)' rejected: \(String(describing: error))"))
                     continue
                 }
 
@@ -88,12 +88,12 @@ final class MenuCatalogService: ObservableObject {
         var resolvedMenus: [MenuTileType: CatalogMenuDefinition] = [:]
         for menu in menusDocument.menus {
             if resolvedMenus[menu.tileType] != nil {
-                localDiagnostics.append("Duplicate menu definition for tile type '\(menu.tileType.rawValue)'.")
+                localDiagnostics.append(String(localized: "Duplicate menu definition for tile type '\(menu.tileType.rawValue)'."))
                 continue
             }
 
             if let error = validate(menu: menu, actionsByID: resolvedActions) {
-                localDiagnostics.append("Menu '\(menu.tileType.rawValue)' rejected: \(error)")
+                localDiagnostics.append(String(localized: "Menu '\(menu.tileType.rawValue)' rejected: \(String(describing: error))"))
                 continue
             }
 
@@ -110,7 +110,7 @@ final class MenuCatalogService: ObservableObject {
         let url = Bundle.main.url(forResource: name, withExtension: "json", subdirectory: subdirectory)
             ?? Bundle.main.url(forResource: name, withExtension: "json")
         guard let url else {
-            throw NSError(domain: "MenuCatalogService", code: 1, userInfo: [NSLocalizedDescriptionKey: "Missing resource \(subdirectory)/\(name).json"])
+            throw NSError(domain: "MenuCatalogService", code: 1, userInfo: [NSLocalizedDescriptionKey: String(localized: "Missing resource \(subdirectory)/\(name).json")])
         }
         let data = try Data(contentsOf: url)
         return try decoder.decode(T.self, from: data)
@@ -120,27 +120,27 @@ final class MenuCatalogService: ObservableObject {
         switch action.kind {
         case .builtin:
             guard let builtinIdentifier = action.builtinIdentifier, BuiltinAction(rawValue: builtinIdentifier) != nil else {
-                return "unknown builtin identifier"
+                return String(localized: "unknown builtin identifier")
             }
         case .applescript:
             guard let targetApp = action.targetApp, !targetApp.isEmpty else {
-                return "AppleScript actions require targetApp"
+                return String(localized: "AppleScript actions require targetApp")
             }
             guard let script = action.script, !script.isEmpty else {
-                return "AppleScript actions require script"
+                return String(localized: "AppleScript actions require script")
             }
             let placeholders = Set(script.placeholders)
             let declaredInputs = Set(action.inputs.map(\.rawValue))
             let unknownPlaceholders = placeholders.subtracting(declaredInputs)
             if !unknownPlaceholders.isEmpty {
-                return "unknown placeholders: \(unknownPlaceholders.sorted().joined(separator: ", "))"
+                return String(localized: "unknown placeholders: \(unknownPlaceholders.sorted().joined(separator: ", "))")
             }
         case .menuClick:
             guard let targetApp = action.targetApp, !targetApp.isEmpty else {
-                return "menuClick actions require targetApp"
+                return String(localized: "menuClick actions require targetApp")
             }
             guard let path = action.path, !path.isEmpty else {
-                return "menuClick actions require a non-empty path"
+                return String(localized: "menuClick actions require a non-empty path")
             }
         }
 
@@ -156,25 +156,25 @@ final class MenuCatalogService: ObservableObject {
             switch item.type {
             case .action:
                 guard let actionID = item.action, let action = actionsByID[actionID] else {
-                    return "references unknown action id '\(item.action ?? "")'"
+                    return String(localized: "references unknown action id '\(item.action ?? "")'")
                 }
                 guard action.tileTypes.contains(tileType) else {
-                    return "action '\(actionID)' does not support tile type '\(tileType.rawValue)'"
+                    return String(localized: "action '\(actionID)' does not support tile type '\(tileType.rawValue)'")
                 }
                 if let alternateActionID = item.alternateAction {
                     guard let alternateAction = actionsByID[alternateActionID] else {
-                        return "references unknown alternate action id '\(alternateActionID)'"
+                        return String(localized: "references unknown alternate action id '\(alternateActionID)'")
                     }
                     guard alternateAction.tileTypes.contains(tileType) else {
-                        return "alternate action '\(alternateActionID)' does not support tile type '\(tileType.rawValue)'"
+                        return String(localized: "alternate action '\(alternateActionID)' does not support tile type '\(tileType.rawValue)'")
                     }
                 }
             case .submenu:
                 guard let title = item.title, !title.isEmpty else {
-                    return "submenu is missing title"
+                    return String(localized: "submenu is missing title")
                 }
                 guard let children = item.children, !children.isEmpty else {
-                    return "submenu '\(title)' is empty"
+                    return String(localized: "submenu '\(title)' is empty")
                 }
                 if let error = validate(menuItems: children, tileType: tileType, actionsByID: actionsByID) {
                     return error
@@ -204,7 +204,7 @@ final class MenuCatalogService: ObservableObject {
                 guard let title = item.title, let children = item.children else { continue }
                 let submenuItems = buildMenuItems(from: children, context: context)
                 guard !submenuItems.isEmpty else { continue }
-                resolved.append(.submenu(title, children: submenuItems))
+                resolved.append(.submenu(Bundle.main.localizedString(forKey: title, value: nil, table: nil), children: submenuItems))
             case .action:
                 let resolvedActionID: String
                 if let alternateActionID = item.alternateAction,
@@ -251,9 +251,9 @@ final class MenuCatalogService: ObservableObject {
     private func resolvedTitle(for action: CatalogActionDefinition, context: CatalogActionContext) -> String {
         if let alternateTitle = action.alternateTitle,
            action.alternateTitleWhen?.evaluate(in: context) == true {
-            return alternateTitle
+            return Bundle.main.localizedString(forKey: alternateTitle, value: nil, table: nil)
         }
-        return action.title
+        return Bundle.main.localizedString(forKey: action.title, value: nil, table: nil)
     }
 
     private func makeContext(for tile: Tile, modifierFlags: NSEvent.ModifierFlags) -> CatalogActionContext {

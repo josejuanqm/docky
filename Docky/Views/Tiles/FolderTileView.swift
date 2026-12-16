@@ -131,15 +131,15 @@ struct FolderTileView: View {
     }
 
     /// The fan opens from this tile and shares its thumbnails, so decode
-    /// the items past the 3-deep pile ahead of time. Folders too large for
-    /// the fan open as a grid, which loads its own thumbnails lazily.
+    /// one bounded fan page ahead of time; the explicit full browser loads
+    /// the remaining thumbnails lazily.
     private func preloadFanThumbnails(for sortedItems: [URL]) {
-        guard tile.contentViewMode == .fan, sortedItems.count <= FolderFanView.maximumItemCount else {
+        guard tile.contentViewMode == .fan else {
             return
         }
 
         IconCacheService.shared.preloadPreviewThumbnails(
-            forFileURLs: sortedItems,
+            forFileURLs: Array(sortedItems.prefix(FolderFanView.maximumItemCount)),
             maxPixelSize: IconCacheService.tileThumbnailPixelExtent
         )
     }

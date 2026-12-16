@@ -650,12 +650,12 @@ struct AppFolderPopoverView: View {
         Button {
             isReorderMode.toggle()
         } label: {
-            Text(isReorderMode ? "Done" : "Reorder")
+            Text(isReorderMode ? String(localized: "Done") : String(localized: "Reorder"))
                 .font(.subheadline.weight(.medium))
                 .foregroundStyle(isReorderMode ? Color.accentColor : .secondary)
         }
         .buttonStyle(.plain)
-        .help(isReorderMode ? "Stop rearranging icons" : "Drag icons to rearrange them")
+        .help(isReorderMode ? String(localized: "Stop rearranging icons") : String(localized: "Drag icons to rearrange them"))
     }
 
     @ViewBuilder
@@ -961,7 +961,7 @@ struct AppFolderListMenuPresenter: NSViewRepresentable {
                 menu.addItem(.separator())
             }
 
-            let openAll = NSMenuItem(title: "Open All", action: #selector(openAllApps), keyEquivalent: "")
+            let openAll = NSMenuItem(title: String(localized: "Open All"), action: #selector(openAllApps), keyEquivalent: "")
             openAll.target = self
             openAll.isEnabled = !tile.apps.isEmpty
             menu.addItem(openAll)

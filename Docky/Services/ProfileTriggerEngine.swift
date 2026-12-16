@@ -22,6 +22,7 @@ final class ProfileTriggerEngine {
     private var minuteTimer: Timer?
     private var currentFrontmostBundleID: String?
     private var currentSpaceApps: Set<String> = []
+    private var observedConfiguration: ([String], [Date], [[ProfileTrigger]])?
     /// id of the profile we activated automatically. Lets the user
     /// override us (manual pick) without us immediately reverting.
     private var lastAutoActivatedProfileID: String?
@@ -29,18 +30,35 @@ final class ProfileTriggerEngine {
     private init() {}
 
     func start() {
+        stop()
         currentFrontmostBundleID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
-        currentSpaceApps = ProfileTriggerEngine.appsOnActiveSpace()
         observeFrontmostApp()
         observeActiveSpace()
         scheduleMinuteTick()
-        evaluate()
+        observeChanges { [weak self] in
+            guard let self else { return }
+            let profiles = self.profileService.profiles
+            let configuration = (profiles.map(\.id), profiles.map(\.dateCreated), profiles.map(\.triggers))
+            if let observed = self.observedConfiguration, observed == configuration { return }
+            self.observedConfiguration = configuration
+            self.refreshSpaceAppsIfNeeded()
+            self.evaluate()
+        }
+        .store(in: &cancellables)
     }
 
     func stop() {
         cancellables.removeAll()
         minuteTimer?.invalidate()
         minuteTimer = nil
+        observedConfiguration = nil
+    }
+
+    private func refreshSpaceAppsIfNeeded() {
+        let needsSpaceApps = profileService.profiles.contains { profile in
+            profile.triggers.contains { if case .space = $0 { return true }; return false }
+        }
+        currentSpaceApps = needsSpaceApps ? Self.appsOnActiveSpace() : []
     }
 
     /// Bundle identifiers of every app that currently has a visible
@@ -79,7 +97,7 @@ final class ProfileTriggerEngine {
                     app?.bundleIdentifier ?? NSWorkspace.shared.frontmostApplication?.bundleIdentifier
                 // Activating an app on the current space adds it to the
                 // set — refresh so space-by-app triggers stay accurate.
-                self.currentSpaceApps = ProfileTriggerEngine.appsOnActiveSpace()
+                self.refreshSpaceAppsIfNeeded()
                 self.evaluate()
             }
             .store(in: &cancellables)
@@ -90,7 +108,7 @@ final class ProfileTriggerEngine {
             .publisher(for: NSWorkspace.activeSpaceDidChangeNotification)
             .sink { [weak self] _ in
                 guard let self else { return }
-                self.currentSpaceApps = ProfileTriggerEngine.appsOnActiveSpace()
+                self.refreshSpaceAppsIfNeeded()
                 self.evaluate()
             }
             .store(in: &cancellables)

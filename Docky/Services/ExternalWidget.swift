@@ -88,7 +88,7 @@ final class ExternalWidgetRegistration {
         self.plugin = plugin
         self.metadata = ExternalWidgetMetadata(
             identifier: plugin.identifier,
-            displayName: plugin.displayName,
+            displayName: Bundle.main.localizedString(forKey: plugin.displayName, value: nil, table: nil),
             systemImageName: plugin.systemImageName,
             defaultSpan: TileSpan(rawValue: plugin.defaultSpanValue) ?? .three,
             supportedSpans: plugin.supportedSpanValues.compactMap(TileSpan.init(rawValue:)),
@@ -99,7 +99,7 @@ final class ExternalWidgetRegistration {
             isExpandable: plugin.isExpandable,
             includesInPalette: plugin.includesInPalette,
             includesInSmartStack: plugin.includesInSmartStack,
-            author: plugin.author ?? "Unknown",
+            author: plugin.author ?? String(localized: "Unknown"),
             version: plugin.version ?? "1.0",
             settingsSchema: settingsSchema
         )

@@ -232,22 +232,22 @@ final class BatteriesService: ObservableObject {
     ) -> String? {
         if isCharging {
             if let timeToFull, timeToFull > 0 {
-                return "Charging • \(durationText(minutes: timeToFull)) until full"
+                return String(localized: "Charging • \(durationText(minutes: timeToFull)) until full")
             }
 
-            return "Charging"
+            return String(localized: "Charging")
         }
 
         if powerSourceState == kIOPSACPowerValue as String {
-            return "On power"
+            return String(localized: "On power")
         }
 
         if let timeToEmpty, timeToEmpty > 0 {
-            return "\(durationText(minutes: timeToEmpty)) remaining"
+            return String(localized: "\(durationText(minutes: timeToEmpty)) remaining")
         }
 
         if powerSourceState == kIOPSBatteryPowerValue as String {
-            return "On battery"
+            return String(localized: "On battery")
         }
 
         return nil
@@ -256,33 +256,33 @@ final class BatteriesService: ObservableObject {
     private static func inferredAccessoryName(from properties: [String: Any]) -> String {
         if let notificationType = trimmedNonEmptyString(properties["ConnectionNotificationType"]) {
             if notificationType.hasPrefix("KB") {
-                return "Keyboard"
+                return String(localized: "Keyboard")
             }
 
             if notificationType.hasPrefix("TP") {
-                return "Trackpad"
+                return String(localized: "Trackpad")
             }
 
             if notificationType.hasPrefix("M") {
-                return "Mouse"
+                return String(localized: "Mouse")
             }
         }
 
         if let ioClass = trimmedNonEmptyString(properties["IOClass"])?.lowercased() {
             if ioClass.contains("keyboard") {
-                return "Keyboard"
+                return String(localized: "Keyboard")
             }
 
             if ioClass.contains("trackpad") {
-                return "Trackpad"
+                return String(localized: "Trackpad")
             }
 
             if ioClass.contains("mouse") {
-                return "Mouse"
+                return String(localized: "Mouse")
             }
         }
 
-        return "Accessory"
+        return String(localized: "Accessory")
     }
 
     private static func accessoryKind(for name: String, properties: [String: Any]) -> BatteryDeviceSnapshot.Kind {
@@ -346,14 +346,14 @@ final class BatteriesService: ObservableObject {
         let remainingMinutes = minutes % 60
 
         if hours == 0 {
-            return "\(remainingMinutes)m"
+            return String(localized: "\(remainingMinutes)m")
         }
 
         if remainingMinutes == 0 {
-            return "\(hours)h"
+            return String(localized: "\(hours)h")
         }
 
-        return "\(hours)h \(remainingMinutes)m"
+        return String(localized: "\(hours)h \(remainingMinutes)m")
     }
 
     private static func boundedPercentage(_ value: Any?) -> Int? {

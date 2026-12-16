@@ -1,320 +1,156 @@
-//
-//  FolderFanView.swift
-//  Docky
-//
-//  Parabolic "fan" presentation of a folder's contents — the macOS
-//  Dock's classic fan view, recreated as a borderless overlay window.
-//  Items are positioned along a quadratic bow that sweeps upward from
-//  the tile and animates in with a staggered spring per item.
-//
-//  Constraints (set by the caller, not enforced here):
-//    - Only used when the dock is at the bottom edge.
-//    - Only used for folders with ≤ FolderFanView.maximumItemCount items.
-//  Both checks live in `TileView`'s overlay dispatch so that the fan
-//  silently falls back to the grid popover when conditions don't hold.
-//
-
+// Native folder and application-group fan presentation.
 import AppKit
 import Combine
 import SwiftUI
 
-/// Externally-controlled expand state for the fan. Living in an
-/// ObservableObject (instead of `@State` on `FolderFanView`) lets
-/// the presenter's coordinator flip it back to `false` on dismiss
-/// so the reverse animation plays before the window orders out.
 final class FanAnimationModel: ObservableObject {
-    @Published var isExpanded: Bool = false
+    @Published var isExpanded = false
+    @Published var selectedIndex = 0
+}
+
+enum FolderFanEntry {
+    case file(URL)
+    case application(AppTile)
+
+    var previewURL: URL? {
+        switch self { case .file(let url): return url; case .application(let app): return NSWorkspace.shared.urlForApplication(withBundleIdentifier: app.bundleIdentifier) }
+    }
+
+    var title: String {
+        switch self {
+        case .file(let url): return (try? url.resourceValues(forKeys: [.localizedNameKey]).localizedName) ?? url.lastPathComponent
+        case .application(let app): return app.displayName
+        }
+    }
+}
+
+enum FolderFanContents: Equatable {
+    case folder(FolderTile, [URL])
+    case applications(AppFolderTile, tileID: String)
+
+    var entries: [FolderFanEntry] {
+        switch self {
+        case .folder(_, let urls): return urls.map(FolderFanEntry.file)
+        case .applications(let folder, _): return folder.apps.map(FolderFanEntry.application)
+        }
+    }
 }
 
 struct FolderFanView: View {
-    static let maximumItemCount = 10
-    /// Number of items that match the tile preview pile (mirrors
-    /// `FolderTileView.stack(in:)`'s 3-deep render). The first
-    /// `previewSlotCount` fan items are visible at rest; everything
-    /// past that hides at rest and fades in during the open
-    /// animation.
-    static let previewSlotCount = 3
-    /// Along-arc spacing per item, expressed as a fraction of the
-    /// un-magnified base icon size. `1.0` means items sit edge-to-
-    /// edge; values > 1 add a visible gap between icons; values < 1
-    /// produce overlap. Multiplied by the magnification factor at
-    /// render time so the spacing grows in lockstep with the
-    /// visible tile when the cursor hovers over a magnified dock.
-    static let perItemArcLengthFactor: CGFloat = 1.0
-
-    /// Resolved per-item arc length. Derives the un-magnified base
-    /// icon size from `iconSize / magnificationFactor`, then applies
-    /// the factor back explicitly. Mathematically same as
-    /// `iconSize × perItemArcLengthFactor` whenever the anchor frame
-    /// reports a magnified size, but the formula keeps the
-    /// magnification growth visible — handy for tuning (e.g. raise
-    /// the factor to amplify hover-time spacing).
-    static func perItemArcLength(iconSize: CGFloat, magnificationFactor: CGFloat) -> CGFloat {
-        let baseIconSize = iconSize / max(magnificationFactor, 0.0001)
-        return baseIconSize * perItemArcLengthFactor * magnificationFactor
-    }
-
-    /// Deterministic content size for the hosting NSWindow. Computing
-    /// it externally avoids depending on `NSHostingView.fittingSize`,
-    /// which can compress the view's explicit `.frame(...)` away
-    /// when invoked before the host has a stable frame.
-    static func contentSize(
-        iconSize: CGFloat,
-        chromeReach: CGFloat,
-        itemCount: Int,
-        magnificationFactor: CGFloat
-    ) -> NSSize {
-        let spacing = perItemArcLength(iconSize: iconSize, magnificationFactor: magnificationFactor)
-        let maxCurveY = spacing * CGFloat(max(0, itemCount - 1))
-        let w = labelMaxWidth + labelIconGap + iconSize
-        let h = iconSize
-        return NSSize(
-            width: w,
-            height: h + maxCurveY + bottomPadding + chromeReach
-        )
-    }
-
-    // MARK: Layout constants (exposed for the presenter)
-
-    static let labelMaxWidth: CGFloat = 140
-    static let labelIconGap: CGFloat = 8
-    static let bottomPadding: CGFloat = 4
-
-    /// Horizontal distance from the view's leading edge to item 0's
-    /// icon *center*. The presenter passes the tile-derived icon
-    /// size in so window placement matches the view's layout.
-    static func anchorIconOffsetX(iconSize: CGFloat) -> CGFloat {
-        labelMaxWidth + labelIconGap + iconSize / 2
-    }
-
-    let folderURL: URL
-    let items: [URL]
-    /// Side length of each preview icon. The presenter sets this to
-    /// the same 0.82× tile multiplier `FolderTileView.stack(in:)`
-    /// uses for the tile's fanned preview, so the fan icons match
-    /// the size of the icons the user just clicked on.
-    let iconSize: CGFloat
-    /// Tile-size growth factor at the moment the fan opens
-    /// (`magnifiedTileSize / baseTileSize`). 1.0 when the cursor
-    /// isn't over the dock; higher when the tile is currently
-    /// magnified. Drives the per-item spacing so a hovered tile
-    /// gets a more spread-out fan to match its visual scale.
-    let magnificationFactor: CGFloat
-    /// How far below the icon-resting baseline the fan view extends
-    /// so it overlaps the dock chrome and the tile itself. Items
-    /// animate *from* the bottom of this extended area (over the
-    /// tile center) up onto the curve, instead of starting from
-    /// their final position above the chrome.
-    let chromeReach: CGFloat
-    /// Drives the open/close animation. The presenter sets
-    /// `isExpanded = true` once the window is on screen and
-    /// `isExpanded = false` when dismissing — the reverse animation
-    /// plays out before the window is finally ordered out.
+    static let maximumItemCount = FolderFanLayout.maximumSlots
+    let entries: [FolderFanEntry]
+    let layout: FolderFanLayout
     @ObservedObject var model: FanAnimationModel
-    let onSelect: (URL) -> Void
-
-    // Resolved per-item along-arc spacing. Scales with the
-    // tile-derived `iconSize` and the explicit magnification factor
-    // so a hovered (magnified) tile produces a proportionally
-    // wider-spaced fan.
-    private var perItemArcLength: CGFloat {
-        Self.perItemArcLength(iconSize: iconSize, magnificationFactor: magnificationFactor)
-    }
-
+    let onSelect: (FolderFanEntry) -> Void
+    let onShowAll: () -> Void
+    let onDismiss: () -> Void
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            ForEach(Array(items.enumerated()), id: \.offset) { index, url in
-                fanItem(url: url, index: index, total: items.count)
+            Color.clear.contentShape(Rectangle()).onTapGesture(perform: onDismiss).zIndex(layout.backgroundZIndex)
+            ForEach(0..<layout.slotCount, id: \.self) { index in
+                fanItem(at: index)
             }
         }
-        .frame(width: viewWidth, height: viewHeight, alignment: .topLeading)
+        .frame(width: layout.frame.width, height: layout.frame.height, alignment: .topLeading)
+    }
+
+    private func label(at index: Int) -> String {
+        if entries.isEmpty { return String(localized: "Folder is empty") }
+        if index == layout.visibleItemCount { return String(localized: "View All \(entries.count) Items…") }
+        return entries[index].title
     }
 
     @ViewBuilder
-    private func fanItem(url: URL, index: Int, total: Int) -> some View {
-        // Straight vertical "unstack": item 0 sits at the bottom of
-        // the line (above the tile), each subsequent item is
-        // `perItemArcLength` higher. No rotation, no horizontal
-        // sweep — just a column that emerges from the pile.
-        let curveY = perItemArcLength * CGFloat(index)
-        // Pre-compute the heavy sums so the SwiftUI builder doesn't
-        // blow up the type-checker on the modifiers below.
-        let hstackWidth = Self.labelMaxWidth + Self.labelIconGap + iconSize
-        let positionX = Self.anchorIconOffsetX(iconSize: iconSize)
-            - (Self.labelMaxWidth + Self.labelIconGap) / 2
-        let positionY = anchorIconCenterY - curveY
-        let initialOffsetY = curveY
-            + Self.bottomPadding
-            + chromeReach
-            + stackPreviewOffsetY(for: index, total: total)
+    private func icon(at index: Int) -> some View {
+        if entries.isEmpty {
+            Image(systemName: "folder").resizable().scaledToFit().foregroundStyle(.secondary)
+        } else if index == layout.visibleItemCount {
+            Image(systemName: "ellipsis.circle.fill").resizable().scaledToFit().foregroundStyle(.secondary)
+        } else {
+            switch entries[index] {
+            case .file(let url):
+                FilePreviewImage(url: url, maxPixelSize: IconCacheService.tileThumbnailPixelExtent)
+            case .application(let app):
+                AppTileView(tile: app, clipShape: DockyPreferences.shared.effectiveTileClipShape, transparencyCompensationInset: 0)
+            }
+        }
+    }
 
-        Button(action: { onSelect(url) }) {
-            HStack(alignment: .center, spacing: Self.labelIconGap) {
-                Text(displayName(for: url))
+    private func fanItem(at index: Int) -> some View {
+        let rect = layout.rowFrame(at: index)
+        let center = layout.iconCenters[index]
+        return Button {
+            if index == layout.visibleItemCount { onShowAll() }
+            else { onSelect(entries[index]) }
+        } label: {
+            HStack(spacing: 8) {
+                if !layout.labelsOnLeft { fanIcon(at: index) }
+                Text(label(at: index))
                     .font(.body)
-                    .foregroundStyle(.primary)
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
-                    // Use the same Liquid-Glass / SkyLight-fallback
-                    // chrome the rest of Docky uses for tile glass
-                    // surfaces. Falls back automatically when glass
-                    // is unavailable so the chip stays readable.
-                    .background(.thickMaterial)
-                    .clipShape(.capsule)
+                    .background(.thickMaterial, in: Capsule())
                     .dockyGlassBorder(in: Capsule())
-                    .frame(maxWidth: Self.labelMaxWidth, alignment: .trailing)
-                    // Chip fades in alongside the position slide and
-                    // reaches full opacity exactly when the icon
-                    // arrives on the curve — sharing the same
-                    // animation modifier below.
+                    .overlay(Capsule().strokeBorder(model.selectedIndex == index ? Color.accentColor : .clear, lineWidth: 2))
+                    .frame(width: layout.labelWidth, alignment: layout.labelsOnLeft ? .trailing : .leading)
                     .opacity(model.isExpanded ? 1 : 0)
-
-                // Use the same preview path (and thumbnail size) the
-                // folder stack thumbnails go through, so the collapsed
-                // pile matches the tile preview: a content thumbnail
-                // for images and the system icon for everything else.
-                FilePreviewImage(url: url, maxPixelSize: IconCacheService.tileThumbnailPixelExtent)
-                    .frame(width: iconSize, height: iconSize)
-                    // Shadow only renders in the expanded state. At
-                    // rest the icons mimic `FolderTileView.stack`'s
-                    // shadowless pile so the fan's collapsed pile
-                    // is visually identical to the tile preview
-                    // underneath. Animates with the rest of the
-                    // open / close transition.
-                    .shadow(
-                        color: .black.opacity(model.isExpanded ? 0.35 : 0),
-                        radius: 4,
-                        x: 0,
-                        y: 2
-                    )
-                    // Match `FolderTileView.stack(in:)`'s depth-based
-                    // opacity ramp on the visible preview slots, so
-                    // the at-rest pile reads exactly like the tile
-                    // preview the user clicked. Items past the
-                    // preview window are invisible at rest and fade
-                    // in during the open animation.
-                    .opacity(iconOpacity(forIndex: index))
+                if layout.labelsOnLeft { fanIcon(at: index) }
             }
-            .frame(width: hstackWidth, alignment: .trailing)
+            .frame(width: rect.width, height: rect.height)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        // `.position(x:y:)` places the HStack *center* at the given
-        // point. We want the *icon* center (right end of the HStack)
-        // on the curve, so `positionX` is shifted left by half the
-        // (label + gap) span to compensate.
-        .position(x: positionX, y: positionY)
-        // Until the view appears, every item is offset to the same
-        // spot — icon bottom flush with the view's bottom edge,
-        // which sits over the tile (inside the chrome). The Y term
-        // is `curveY + bottomPadding + chromeReach` so each item's
-        // resting position (offset 0) and starting position differ
-        // by exactly the curve travel + the chrome overlap. Adding
-        // an extra `iconSize/2` here would push the icon below the
-        // view's frame and the hosting view would clip the bottom
-        // half during the first frame of animation.
-        // `initialOffsetY` collapses each item back onto the tile,
-        // with the 3-item stack offset matching `FolderTileView`'s
-        // preview so there's no jump at the start or end of the
-        // animation. No horizontal travel — straight vertical line.
-        .offset(
-            x: 0,
-            y: model.isExpanded ? 0 : initialOffsetY
-        )
-        // Snappy: 0.25s spring, 20 ms stagger. Last of 10 items
-        // finishes at 0.02*9 + 0.25 ≈ 0.43s. Same modifier drives
-        // both the position slide and the chip's opacity, so the
-        // label reaches full opacity exactly when the icon arrives
-        // on the curve.
-        .animation(
-            .spring(response: 0.25, dampingFraction: 0.82)
-                .delay(Double(index) * 0.02),
-            value: model.isExpanded
-        )
-        // Bottom-landing items (low `index`) paint *on top* of the
-        // initial collapsed pile, top-landing items (high `index`)
-        // sit at the back. In the expanded state the cells are at
-        // distinct curve points so they don't overlap and zIndex is
-        // visually inert.
-        .zIndex(-Double(index))
-    }
-
-    // MARK: Geometry
-
-    /// Total vertical reach of the expanded fan: items are evenly
-    /// spaced by `perItemArcLength` along a single straight line.
-    private var maxCurveY: CGFloat {
-        perItemArcLength * CGFloat(max(0, items.count - 1))
-    }
-
-    // MARK: Frame
-
-    private var viewWidth: CGFloat {
-        Self.labelMaxWidth + Self.labelIconGap + iconSize
-    }
-
-    private var viewHeight: CGFloat {
-        // `chromeReach` is the extra height below item 0's icon
-        // that the view occupies so animations can start over the
-        // tile. The icon baseline stays at the same screen position
-        // because the presenter shifts the window down by exactly
-        // `chromeReach`.
-        iconSize + maxCurveY + Self.bottomPadding + chromeReach
-    }
-
-    private var anchorIconCenterY: CGFloat {
-        viewHeight - Self.bottomPadding - chromeReach - iconSize / 2
-    }
-
-    private func displayName(for url: URL) -> String {
-        (try? url.resourceValues(forKeys: [.localizedNameKey]).localizedName) ?? url.lastPathComponent
-    }
-
-    /// Y offset for the fan's collapsed-onto-tile state. Matches the
-    /// real-world "pile of papers" model: the top sheet (z-top) is
-    /// the *lowest* one (closest to you); the sheets behind peek
-    /// out slightly higher. So the bottom-landing item (newest,
-    /// z-top) gets +4 and the top-landing items (older, z-back) get
-    /// −4 — same mapping as `FolderTileView.stack(in:)`'s preview
-    /// pile, which is what the fan emerges from / collapses back
-    /// into.
-    ///
-    /// Mapping by index from the front of the list: index 0 → +4,
-    /// index 1 → 0, index 2+ → −4 (clamped, since the tile preview
-    /// only spans 3 slots anyway).
-    /// Per-item icon opacity. Items past the preview window stay at
-    /// 1.0 in both states — they're hidden in the collapsed pile
-    /// purely by z-order (lower `zIndex` than item 2, same stack
-    /// offset, so they're fully occluded behind it), and the
-    /// position slide alone reveals them during the open animation.
-    /// The first three slots still mirror
-    /// `FolderTileView.stack(in:)`'s depth ramp (1.0 / 0.88 / 0.76)
-    /// at rest and animate up to 1.0 when expanded.
-    private func iconOpacity(forIndex index: Int) -> Double {
-        if model.isExpanded || index >= Self.previewSlotCount {
-            return 1.0
+        .disabled(entries.isEmpty)
+        .accessibilityLabel(label(at: index))
+        .accessibilityAddTraits(model.selectedIndex == index ? .isSelected : [])
+        .onHover { if $0 { model.selectedIndex = index } }
+        .contextMenu {
+            if !entries.isEmpty, index < layout.visibleItemCount {
+                let entry = entries[index]
+                Button("Open") { onSelect(entry) }
+                if let url = entry.previewURL {
+                    Button("Quick Look") { FolderQuickLookController.shared.preview(url) }
+                    Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                }
+                if case .application(let app) = entry {
+                    Button("Hide") { WorkspaceService.shared.hide(bundleIdentifier: app.bundleIdentifier) }
+                    Button("Quit") { WorkspaceService.shared.quit(bundleIdentifier: app.bundleIdentifier) }
+                }
+            }
         }
-        let depthOpacityStep: Double = 0.12 // matches FolderTileView.stack
-        return 1.0 - Double(index) * depthOpacityStep
+        .position(x: rect.midX, y: rect.midY)
+        .offset(x: model.isExpanded ? 0 : layout.collapsedCenter.x - center.x,
+                y: model.isExpanded ? 0 : layout.collapsedCenter.y - center.y + CGFloat(1 - min(index, 2)) * 4)
+        .opacity(model.isExpanded ? 1 : index < 3 ? 1 - Double(index) * 0.12 : 0)
+        .animation(.spring(response: 0.25, dampingFraction: 0.82).delay(Double(index) * 0.02), value: model.isExpanded)
+        .zIndex(layout.itemZIndex(at: index))
     }
 
-    private func stackPreviewOffsetY(for index: Int, total: Int) -> CGFloat {
-        let tileStackVerticalStep: CGFloat = 4
-        let cappedIndex = min(index, Self.previewSlotCount - 1)
-        let centeredBaseOffset = CGFloat(Self.previewSlotCount - 1) / 2
-        return (centeredBaseOffset - CGFloat(cappedIndex)) * tileStackVerticalStep
+    private func fanIcon(at index: Int) -> some View {
+        icon(at: index)
+            .frame(width: layout.iconSize, height: layout.iconSize)
+            .rotationEffect(.degrees(model.isExpanded ? layout.rotations[index] : 0))
+            .shadow(color: .black.opacity(model.isExpanded ? 0.3 : 0), radius: 4, y: 2)
     }
 }
 
+private final class FolderFanPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+}
+
 struct FolderFanPresenter: NSViewRepresentable {
-    let folderURL: URL
-    let items: [URL]
+    let contents: FolderFanContents
+    let position: ResolvedDockWindowPosition
     @Binding var isPresented: Bool
+    @Binding var isShowingAllItems: Bool
+    @Binding var isVisible: Bool
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(isPresented: $isPresented)
+        Coordinator(contents: contents, position: position, isPresented: $isPresented, isShowingAllItems: $isShowingAllItems, isVisible: $isVisible)
     }
 
     func makeNSView(context: Context) -> NSView {
@@ -327,15 +163,15 @@ struct FolderFanPresenter: NSViewRepresentable {
 
     func updateNSView(_ nsView: NSView, context: Context) {
         context.coordinator.update(
-            folderURL: folderURL,
-            items: items,
-            isPresented: $isPresented
+            contents: contents,
+            position: position,
+            isPresented: $isPresented,
+            isShowingAllItems: $isShowingAllItems,
+            isVisible: $isVisible
         )
 
         if isPresented {
-            DispatchQueue.main.async {
-                context.coordinator.present(relativeTo: nsView)
-            }
+            context.coordinator.requestPresentation(relativeTo: nsView)
         } else {
             context.coordinator.dismiss()
         }
@@ -344,10 +180,10 @@ struct FolderFanPresenter: NSViewRepresentable {
     static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
         // The SwiftUI tree is going away — skip the close animation
         // and rip the window down immediately so we never orphan it.
-        coordinator.tearDown()
+        coordinator.invalidate()
     }
 
-    final class Coordinator: NSObject {
+    final class Coordinator: NSObject, NSPopoverDelegate {
         // Match the spring response + per-item stagger in
         // `FolderFanView.fanItem(...)` so the close animation
         // finishes right before the window is ordered out. Springs
@@ -358,10 +194,18 @@ struct FolderFanPresenter: NSViewRepresentable {
         private static let perItemStagger: TimeInterval = 0.02
         private static let settleSafetyPad: TimeInterval = 0.05
 
-        private var folderURL: URL = URL(fileURLWithPath: "/")
-        private var items: [URL] = []
+        private var contents: FolderFanContents
+        private var position: ResolvedDockWindowPosition
         var isPresented: Binding<Bool>
-        private weak var window: NSWindow?
+        var isShowingAllItems: Binding<Bool>
+        var isVisible: Binding<Bool>
+        private var presentationState = FolderFanPresentationState()
+        private var window: NSWindow?
+        private var allItemsPopover: NSPopover?
+        private weak var anchorView: NSView?
+        private var displayedCount = 0
+        private var displayedEntries: [FolderFanEntry] = []
+        private var displayedLayout: FolderFanLayout?
         // Weak reference to the dock window so we can pair
         // `beginInteraction()` (in `present`) with `endInteraction()`
         // (in `tearDown`) and keep auto-hide deferred while the fan
@@ -376,148 +220,144 @@ struct FolderFanPresenter: NSViewRepresentable {
         private var localMonitor: Any?
         private var keyMonitor: Any?
 
-        init(isPresented: Binding<Bool>) {
+        init(contents: FolderFanContents, position: ResolvedDockWindowPosition, isPresented: Binding<Bool>, isShowingAllItems: Binding<Bool>, isVisible: Binding<Bool>) {
+            self.contents = contents
+            self.position = position
             self.isPresented = isPresented
+            self.isShowingAllItems = isShowingAllItems
+            self.isVisible = isVisible
         }
 
-        func update(folderURL: URL, items: [URL], isPresented: Binding<Bool>) {
-            self.folderURL = folderURL
-            self.items = items
+        func update(contents: FolderFanContents, position: ResolvedDockWindowPosition, isPresented: Binding<Bool>, isShowingAllItems: Binding<Bool>, isVisible: Binding<Bool>) {
+            let changed = self.contents != contents
+            self.contents = contents
+            self.position = position
             self.isPresented = isPresented
+            self.isShowingAllItems = isShowingAllItems
+            self.isVisible = isVisible
+            if changed, let popover = allItemsPopover,
+               let controller = popover.contentViewController as? NSHostingController<AnyView> {
+                controller.rootView = allItemsView(for: popover)
+            }
+        }
+
+        func requestPresentation(relativeTo anchor: NSView) {
+            let token = presentationState.request()
+            DispatchQueue.main.async { [weak self, weak anchor] in
+                guard let self, let anchor,
+                      self.presentationState.accepts(token, isPresented: self.isPresented.wrappedValue) else { return }
+                self.present(relativeTo: anchor)
+            }
+        }
+
+        func invalidate() {
+            presentationState.invalidate()
+            tearDown()
         }
 
         func present(relativeTo anchor: NSView) {
-            guard window == nil, let anchorWindow = anchor.window else { return }
-
-            // Tell the dock to defer auto-hide while the fan is on
-            // screen. Paired with the `endInteraction()` call in
-            // `tearDown`. Without this, dragging the cursor off the
-            // tile (to click an item in the fan) lets the dock
-            // start its auto-hide animation underneath, which both
-            // looks wrong and breaks the click-through to the tile.
-            if let dockWindow = anchorWindow as? MainWindow, !isHoldingDockVisible {
-                dockWindow.beginInteraction()
-                dockMainWindow = dockWindow
-                isHoldingDockVisible = true
+            guard isPresented.wrappedValue, window == nil, allItemsPopover == nil, !isClosing, let anchorWindow = anchor.window else { return }
+            let anchorFrame = anchorWindow.convertToScreen(anchor.convert(anchor.bounds, to: nil))
+            guard let screen = NSScreen.screens.first(where: { $0.frame.contains(CGPoint(x: anchorFrame.midX, y: anchorFrame.midY)) }) ?? anchorWindow.screen else { return }
+            if let dock = anchorWindow as? MainWindow, !isHoldingDockVisible {
+                dock.beginInteraction(); dockMainWindow = dock; isHoldingDockVisible = true
             }
-
-            let anchorBoundsInWindow = anchor.convert(anchor.bounds, to: nil)
-            let anchorFrameInScreen = anchorWindow.convertToScreen(anchorBoundsInWindow)
-
-            // Match the icon side that `FolderTileView.stack(in:)`
-            // renders inside the tile (0.82 × the tile's shorter
-            // side), so fan icons are the same visual size as the
-            // tile preview icons the user just clicked.
-            let tileSide = min(anchorFrameInScreen.width, anchorFrameInScreen.height)
-            let iconSize = tileSide * 0.82
-
-            // Magnification factor: how much the visible tile has
-            // grown relative to the dock's base tile size. 1.0 when
-            // the cursor isn't hovering; can climb to ~2× when the
-            // cursor sits directly on the tile. Used by
-            // `FolderFanView` to scale per-item spacing so a
-            // magnified tile produces a proportionally wider fan.
-            let baseTileSize = DockSettingsService.shared.displayTileSize
-            let magnificationFactor: CGFloat = baseTileSize > 0
-                ? tileSide / baseTileSize
-                : 1.0
-
-            // Pick `chromeReach` so the initial icon center lands on
-            // the tile's *center*, not above the tile. Derivation:
-            //   • view bottom in screen Y = window.originY
-            //   • initial icon center in screen Y = window.originY + iconSize/2
-            //     (icon bottom is flush with the view bottom)
-            //   • window.originY = tile.maxY + 8 - bottomPadding - chromeReach
-            // Solving `tile.midY = window.originY + iconSize/2`:
-            //   chromeReach = tile.height/2 + 8 + iconSize/2 - bottomPadding
-            let chromeReach = anchorFrameInScreen.height / 2
-                + 8
-                + iconSize / 2
-                - FolderFanView.bottomPadding
-
+            anchorView = anchor
+            let edge: FolderFanEdge = position == .left ? .left : position == .right ? .right : .bottom
+            let entries = contents.entries
+            let layout = FolderFanLayout(anchor: anchorFrame, screen: screen.visibleFrame,
+                                         requestedIconSize: max(24, min(anchorFrame.width, anchorFrame.height) * 0.82),
+                                         itemCount: entries.count, edge: edge)
+            displayedCount = layout.slotCount
+            displayedEntries = entries
+            displayedLayout = layout
             let model = FanAnimationModel()
-            self.animationModel = model
-            self.isClosing = false
-
-            let rootView = FolderFanView(
-                folderURL: folderURL,
-                items: items,
-                iconSize: iconSize,
-                magnificationFactor: magnificationFactor,
-                chromeReach: chromeReach,
-                model: model,
-                onSelect: { [weak self] url in
-                    NSWorkspace.shared.open(url)
-                    self?.dismiss()
-                }
-            )
-
-            // Compute the window size deterministically. We can't
-            // rely on `NSHostingView.fittingSize` here — it sometimes
-            // compresses the SwiftUI view's explicit `.frame(...)`
-            // away when called before the host is laid out into a
-            // real window, leaving rotated icons clipped on the right.
-            let size = FolderFanView.contentSize(
-                iconSize: iconSize,
-                chromeReach: chromeReach,
-                itemCount: items.count,
-                magnificationFactor: magnificationFactor
-            )
-            let hostingView = NSHostingView(rootView: rootView)
-            hostingView.frame = NSRect(origin: .zero, size: size)
-            // Belt-and-suspenders: disable layer clipping so any
-            // residual overshoot (shadows, capsule strokes) past the
-            // computed bounds still renders.
-            hostingView.wantsLayer = true
-            hostingView.layer?.masksToBounds = false
-
-            let newWindow = NSPanel(
-                contentRect: NSRect(origin: .zero, size: size),
-                styleMask: [.borderless, .nonactivatingPanel],
-                backing: .buffered,
-                defer: false
-            )
-            newWindow.isReleasedWhenClosed = false
-            newWindow.backgroundColor = .clear
-            newWindow.isOpaque = false
-            newWindow.hasShadow = false
-            newWindow.level = .mainMenu
-            // The fan should never steal focus from whatever the user
-            // is currently doing — same behavior as the main dock panel.
-            newWindow.hidesOnDeactivate = false
-            newWindow.contentView = hostingView
-
-            // Anchor item 0's *icon center* (which sits at
-            // `anchorIconOffsetX` from the view's leading edge once
-            // the label chip is laid out on the left) directly above
-            // the tile's horizontal center, with a small gap above
-            // the tile top. The label trail extends further left of
-            // the tile; the curve sweeps off to the right. The
-            // window is shifted down by `chromeReach` so the extra
-            // bottom area overlaps the tile — that's where the items
-            // start their slide-out animation from.
-            let originX = anchorFrameInScreen.midX - FolderFanView.anchorIconOffsetX(iconSize: iconSize)
-            let originY = anchorFrameInScreen.maxY + 8 - FolderFanView.bottomPadding - chromeReach
-            newWindow.setFrameOrigin(NSPoint(x: originX, y: originY))
-            newWindow.orderFrontRegardless()
-
-            window = newWindow
+            animationModel = model
+            let rootView = FolderFanView(entries: entries, layout: layout, model: model,
+                onSelect: { [weak self] entry in
+                    self?.select(entry)
+                }, onShowAll: { [weak self] in self?.showAllItems() }, onDismiss: { [weak self] in self?.dismiss() })
+            let hosting = NSHostingView(rootView: rootView)
+            hosting.frame = NSRect(origin: .zero, size: layout.frame.size)
+            hosting.wantsLayer = true
+            hosting.layer?.masksToBounds = false
+            let panel = FolderFanPanel(contentRect: layout.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            panel.isReleasedWhenClosed = false
+            panel.backgroundColor = .clear
+            panel.isOpaque = false
+            panel.hasShadow = false
+            panel.level = .mainMenu
+            panel.hidesOnDeactivate = false
+            panel.contentView = hosting
+            panel.setFrame(layout.frame, display: false)
+            window = panel
+            panel.makeKeyAndOrderFront(nil)
+            isVisible.wrappedValue = true
             installDismissMonitors()
+            DispatchQueue.main.async { model.isExpanded = true }
+        }
 
-            // Toggle on the next runloop tick so SwiftUI renders the
-            // initial (collapsed-onto-tile) state once before the
-            // expand animation kicks in. Without the async hop the
-            // view would skip the starting frame and snap to its
-            // final positions.
-            DispatchQueue.main.async {
-                model.isExpanded = true
+        private func select(_ entry: FolderFanEntry) {
+            switch entry {
+            case .file(let url):
+                guard NSWorkspace.shared.open(url) else {
+                    let alert = NSAlert()
+                    alert.messageText = String(localized: "Unable to Open Item")
+                    alert.informativeText = String(localized: "Check that the item still exists and that the current app has permission to access it.")
+                    alert.addButton(withTitle: String(localized: "OK"))
+                    alert.runModal()
+                    return
+                }
+            case .application(let app): WorkspaceService.shared.activateOrOpen(bundleIdentifier: app.bundleIdentifier)
+            }
+            dismiss()
+        }
+
+        private func showAllItems() {
+            guard isPresented.wrappedValue, window != nil, !isClosing,
+                  let anchor = anchorView, anchor.window != nil, allItemsPopover == nil else { return }
+            closeWorkItem?.cancel(); closeWorkItem = nil
+            window?.orderOut(nil); window?.close(); window = nil
+            animationModel = nil
+            let popover = NSPopover()
+            popover.behavior = .transient
+            popover.animates = true
+            popover.delegate = self
+            allItemsPopover = popover
+            isShowingAllItems.wrappedValue = true
+            switch contents {
+            case .folder: popover.contentSize = NSSize(width: 640, height: 480)
+            case .applications(let folder, _): popover.contentSize = AppFolderPopoverView.popoverSize(forAppCount: folder.apps.count)
+            }
+            popover.contentViewController = NSHostingController(rootView: allItemsView(for: popover))
+            let edge: NSRectEdge = position == .left ? .maxX : position == .right ? .minX : .maxY
+            popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: edge)
+            popover.contentViewController?.view.window?.makeKey()
+        }
+
+        private func allItemsView(for popover: NSPopover) -> AnyView {
+            let resize: (CGSize) -> Void = { [weak popover] size in
+                guard size.width > 0, size.height > 0 else { return }
+                popover?.contentSize = size
+            }
+            switch contents {
+            case .folder(let tile, let urls):
+                let grid = FolderTile(url: tile.url, displayName: tile.displayName, displayMode: tile.displayMode, contentViewMode: .grid, sortMode: tile.sortMode)
+                return AnyView(FolderPopoverView(tile: grid, initialSnapshot: .loaded(urls), isPresented: isPresented, onPopoverSizeChange: resize))
+            case .applications(let folder, let tileID):
+                let grid = AppFolderTile(identifier: folder.identifier, displayName: folder.displayName, apps: folder.apps, displayMode: folder.displayMode, contentViewMode: .grid)
+                return AnyView(AppFolderPopoverView(tile: grid, tileID: tileID, isPresented: isPresented, onPopoverSizeChange: resize))
             }
         }
+
+        func popoverDidClose(_ notification: Notification) { tearDown() }
 
         /// Start the reverse animation; the window is ordered out
         /// only after the per-item slide-back finishes. Idempotent
         /// — repeated calls while closing are no-ops.
         func dismiss() {
+            presentationState.cancel()
+            if allItemsPopover != nil { tearDown(); return }
             guard window != nil, !isClosing else { return }
 
             // If we never expanded (e.g. dismiss arrived before the
@@ -539,7 +379,7 @@ struct FolderFanPresenter: NSViewRepresentable {
             model.isExpanded = false
 
             let totalDuration = Self.animationDuration
-                + Double(max(0, items.count - 1)) * Self.perItemStagger
+                + Double(max(0, displayedCount - 1)) * Self.perItemStagger
                 + Self.settleSafetyPad
             let workItem = DispatchWorkItem { [weak self] in
                 self?.tearDown()
@@ -552,13 +392,22 @@ struct FolderFanPresenter: NSViewRepresentable {
         /// on `dismantleNSView` (SwiftUI tree going away) and as the
         /// final step of `dismiss()` after the reverse animation.
         func tearDown() {
+            presentationState.cancel()
+            guard window != nil || allItemsPopover != nil || isHoldingDockVisible else { return }
+            let popover = allItemsPopover
+            allItemsPopover = nil
+            popover?.delegate = nil
+            popover?.performClose(nil)
             closeWorkItem?.cancel()
             closeWorkItem = nil
             animationModel = nil
+            displayedEntries = []
+            displayedLayout = nil
             removeDismissMonitors()
 
             if let w = window {
                 w.orderOut(nil)
+                w.close()
                 window = nil
             }
 
@@ -570,7 +419,12 @@ struct FolderFanPresenter: NSViewRepresentable {
             }
 
             isClosing = false
-
+            if isVisible.wrappedValue {
+                DispatchQueue.main.async { [isVisible] in isVisible.wrappedValue = false }
+            }
+            if isShowingAllItems.wrappedValue {
+                DispatchQueue.main.async { [isShowingAllItems] in isShowingAllItems.wrappedValue = false }
+            }
             if isPresented.wrappedValue {
                 DispatchQueue.main.async { [isPresented] in
                     isPresented.wrappedValue = false
@@ -592,18 +446,40 @@ struct FolderFanPresenter: NSViewRepresentable {
                 matching: [.leftMouseDown, .rightMouseDown]
             ) { [weak self] event in
                 guard let self else { return event }
-                if event.window !== self.window {
+                if event.window !== (self.allItemsPopover?.contentViewController?.view.window ?? self.window) {
+                    let clickedOwnAnchor = self.allItemsPopover != nil
+                        && event.window === self.anchorView?.window
+                        && self.anchorView.map { $0.bounds.contains($0.convert(event.locationInWindow, from: nil)) } == true
                     self.dismiss()
+                    if clickedOwnAnchor && event.type == .leftMouseDown { return nil }
                 }
                 return event
             }
             // Escape always dismisses.
             keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [weak self] event in
-                if event.keyCode == 53 { // Escape
-                    self?.dismiss()
-                    return nil
+                guard let self else { return event }
+                let currentWindow = self.allItemsPopover?.contentViewController?.view.window ?? self.window
+                guard event.window === currentWindow else { return event }
+                if event.keyCode == 53 { self.dismiss(); return nil }
+                guard self.allItemsPopover == nil, let model = self.animationModel, let layout = self.displayedLayout else { return event }
+                let upward: Int = (layout.iconCenters.last?.y ?? 0) < (layout.iconCenters.first?.y ?? 0) ? 1 : -1
+                switch event.keyCode {
+                case 126: model.selectedIndex = min(max(0, model.selectedIndex + upward), layout.slotCount - 1)
+                case 125: model.selectedIndex = min(max(0, model.selectedIndex - upward), layout.slotCount - 1)
+                case 48:
+                    let direction = event.modifierFlags.contains(.shift) ? -1 : 1
+                    model.selectedIndex = (model.selectedIndex + direction + layout.slotCount) % layout.slotCount
+                case 36, 76:
+                    guard !self.displayedEntries.isEmpty else { return nil }
+                    if model.selectedIndex == layout.visibleItemCount { self.showAllItems() }
+                    else if model.selectedIndex < self.displayedEntries.count { self.select(self.displayedEntries[model.selectedIndex]) }
+                case 49:
+                    if model.selectedIndex < layout.visibleItemCount, let url = self.displayedEntries[model.selectedIndex].previewURL {
+                        FolderQuickLookController.shared.preview(url)
+                    }
+                default: return event
                 }
-                return event
+                return nil
             }
         }
 

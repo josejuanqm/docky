@@ -43,6 +43,10 @@ struct TileView: View {
     @State private var globalTileFrame: CGRect = .zero
     @State private var isFolderPopoverPresented = false
     @State private var isFolderListMenuPresented = false
+    @State private var isFolderFanShowingAll = false
+    @State private var isAppFanShowingAll = false
+    @State private var isFolderFanVisible = false
+    @State private var isAppFanVisible = false
     @State private var isAppFolderPopoverPresented = false
     @State private var isAppFolderListMenuPresented = false
     @State private var isContextMenuPresented = false
@@ -319,6 +323,9 @@ struct TileView: View {
                 },
                 .action(String(localized: "List"), isOn: appFolderContentViewMode == .list) {
                     TileStore.shared.setAppFolderContentViewMode(tileID: tile.id, mode: .list)
+                },
+                .action(String(localized: "Fan"), isOn: appFolderContentViewMode == .fan) {
+                    TileStore.shared.setAppFolderContentViewMode(tileID: tile.id, mode: .fan)
                 },
                 .action(String(localized: "Inline"), isOn: appFolderContentViewMode == .inline) {
                     TileStore.shared.setAppFolderContentViewMode(tileID: tile.id, mode: .inline)
@@ -647,85 +654,84 @@ struct TileView: View {
                     .allowsHitTesting(false)
                 }
 
-                if case .folder(let folder) = tile.content {
-                    if folderContentViewMode == .list {
-                        FolderListMenuPresenter(
-                            tile: FolderTile(
-                                url: folder.url,
-                                displayName: folder.displayName,
-                                displayMode: folderDisplayMode,
-                                contentViewMode: folderContentViewMode,
-                                sortMode: folderSortMode
-                            ),
-                            isPresented: $isFolderListMenuPresented,
-                            preferredEdge: inwardPopoverEdge
-                        )
-                    } else if folderContentViewMode == .fan,
-                              position == .bottom,
-                              case .loaded(let snapshotItems) = folderSnapshot,
-                              snapshotItems.count <= FolderFanView.maximumItemCount {
-                        // Fan mode: bottom-anchored parabolic overlay,
-                        // only when the folder fits in a single bow.
-                        // Larger folders silently fall through to the
-                        // grid popover below — `>10 items → grid` is
-                        // intentional per spec.
-                        // Keep the sort order as-is. The fan curve
-                        // already places item 0 at the bottom of the
-                        // arc (closest to the tile) and the last item
-                        // at the top — so the newest entry (sorted
-                        // first) sits near the tile and the oldest
-                        // ends up at the top of the fan naturally.
-                        let fanItems = FolderAccessService.shared.sortedItems(
-                            in: snapshotItems,
-                            sortMode: folderSortMode
-                        )
-                        FolderFanPresenter(
-                            folderURL: folder.url,
-                            items: fanItems,
-                            isPresented: $isFolderPopoverPresented
-                        )
-                    } else {
-                        FolderPopoverPresenter(
-                            tile: FolderTile(
-                                url: folder.url,
-                                displayName: folder.displayName,
-                                displayMode: folderDisplayMode,
-                                contentViewMode: folderContentViewMode,
-                                sortMode: folderSortMode
-                            ),
-                            initialSnapshot: folderSnapshot,
-                            isPresented: $isFolderPopoverPresented,
-                            preferredEdge: inwardPopoverEdge
-                        )
-                    }
-                }
-
-                if case .appFolder(let folder) = tile.content {
-                    let presentedFolder = AppFolderTile(
-                        identifier: folder.identifier,
-                        displayName: folder.displayName,
-                        apps: folder.apps,
-                        displayMode: appFolderDisplayMode,
-                        contentViewMode: appFolderContentViewMode
-                    )
-
-                    if appFolderContentViewMode == .list {
-                        AppFolderListMenuPresenter(
-                            tile: presentedFolder,
-                            tileID: tile.id,
-                            isPresented: $isAppFolderListMenuPresented,
-                            preferredEdge: inwardPopoverEdge
-                        )
-                    } else if appFolderContentViewMode == .grid {
-                        AppFolderPopoverPresenter(
-                            tile: presentedFolder,
-                            tileID: tile.id,
-                            isPresented: $isAppFolderPopoverPresented,
-                            preferredEdge: inwardPopoverEdge
-                        )
-                    }
-                }
+                folderPresentation
+                applicationFolderPresentation
             }
+    }
+
+    @ViewBuilder
+    private var folderPresentation: some View {
+    if case .folder(let folder) = tile.content {
+        if folderContentViewMode == .list {
+            FolderListMenuPresenter(
+                tile: FolderTile(
+                    url: folder.url,
+                    displayName: folder.displayName,
+                    displayMode: folderDisplayMode,
+                    contentViewMode: folderContentViewMode,
+                    sortMode: folderSortMode
+                ),
+                isPresented: $isFolderListMenuPresented,
+                preferredEdge: inwardPopoverEdge
+            )
+        } else if folderContentViewMode == .fan,
+                  case .loaded(let snapshotItems) = folderSnapshot {
+            let fanItems = FolderAccessService.shared.sortedItems(in: snapshotItems, sortMode: folderSortMode)
+            FolderFanPresenter(
+                contents: .folder(FolderTile(url: folder.url, displayName: folder.displayName,
+                    displayMode: folderDisplayMode, contentViewMode: .fan, sortMode: folderSortMode), fanItems),
+                position: position,
+                isPresented: $isFolderPopoverPresented,
+                isShowingAllItems: $isFolderFanShowingAll, isVisible: $isFolderFanVisible
+            )
+        } else {
+            FolderPopoverPresenter(
+                tile: FolderTile(
+                    url: folder.url,
+                    displayName: folder.displayName,
+                    displayMode: folderDisplayMode,
+                    contentViewMode: folderContentViewMode,
+                    sortMode: folderSortMode
+                ),
+                initialSnapshot: folderSnapshot,
+                isPresented: $isFolderPopoverPresented,
+                preferredEdge: inwardPopoverEdge
+            )
+        }
+    }
+
+    }
+
+    @ViewBuilder
+    private var applicationFolderPresentation: some View {
+    if case .appFolder(let folder) = tile.content {
+        let presentedFolder = AppFolderTile(
+            identifier: folder.identifier,
+            displayName: folder.displayName,
+            apps: folder.apps,
+            displayMode: appFolderDisplayMode,
+            contentViewMode: appFolderContentViewMode
+        )
+
+        if appFolderContentViewMode == .list {
+            AppFolderListMenuPresenter(
+                tile: presentedFolder,
+                tileID: tile.id,
+                isPresented: $isAppFolderListMenuPresented,
+                preferredEdge: inwardPopoverEdge
+            )
+        } else if appFolderContentViewMode == .fan {
+            FolderFanPresenter(contents: .applications(presentedFolder, tileID: tile.id), position: position,
+                isPresented: $isAppFolderPopoverPresented, isShowingAllItems: $isAppFanShowingAll, isVisible: $isAppFanVisible)
+        } else if appFolderContentViewMode == .grid {
+            AppFolderPopoverPresenter(
+                tile: presentedFolder,
+                tileID: tile.id,
+                isPresented: $isAppFolderPopoverPresented,
+                preferredEdge: inwardPopoverEdge
+            )
+        }
+    }
     }
 
     @ViewBuilder
@@ -1196,7 +1202,7 @@ struct TileView: View {
         case .folder(let folder):
             folder.displayName
         case .trash:
-            "Trash"
+            String(localized: "Trash")
         case .spacer, .flexibleSpacer, .divider:
             nil
         }
@@ -1468,6 +1474,7 @@ struct TileView: View {
             }
 
             if isAppFolderPopoverPresented {
+                if appFolderContentViewMode == .fan && !isAppFanShowingAll && isAppFanVisible { return }
                 isAppFolderPopoverPresented = false
                 return
             }
@@ -1515,7 +1522,7 @@ struct TileView: View {
                 // are still sliding back to the tile. Bail out and
                 // let the fan's `tearDown` flip the binding when the
                 // close animation finishes.
-                if folderContentViewMode == .fan {
+                if folderContentViewMode == .fan && !isFolderFanShowingAll && isFolderFanVisible {
                     return
                 }
 
@@ -1554,13 +1561,11 @@ struct TileView: View {
             }
         ]
 
-        if position == .bottom {
-            children.append(
-                .action(String(localized: "Fan"), isOn: folderContentViewMode == .fan) {
-                    TileStore.shared.setFolderContentViewMode(tileID: tile.id, folderURL: folder.url, mode: .fan)
-                }
-            )
-        }
+        children.append(
+            .action(String(localized: "Fan"), isOn: folderContentViewMode == .fan) {
+                TileStore.shared.setFolderContentViewMode(tileID: tile.id, folderURL: folder.url, mode: .fan)
+            }
+        )
 
         children.append(.divider)
         children.append(
@@ -1639,26 +1644,26 @@ struct TileView: View {
             children.append(.divider)
             children.append(contentsOf: [
                 .action(
-                    "Left and Right",
+                    String(localized: "Left and Right"),
                     image: contextMenuSymbol("rectangle.lefthalf.filled")
                 ) { _ = workspace.tile(windows: windows, layout: .leftRight) },
                 .action(
-                    "Right and Left",
+                    String(localized: "Right and Left"),
                     image: contextMenuSymbol("rectangle.righthalf.filled")
                 ) { _ = workspace.tile(windows: windows, layout: .rightLeft) },
                 .action(
-                    "Top and Bottom",
+                    String(localized: "Top and Bottom"),
                     image: contextMenuSymbol("rectangle.tophalf.filled")
                 ) { _ = workspace.tile(windows: windows, layout: .topBottom) },
                 .action(
-                    "Bottom and Top",
+                    String(localized: "Bottom and Top"),
                     image: contextMenuSymbol("rectangle.bottomhalf.filled")
                 ) { _ = workspace.tile(windows: windows, layout: .bottomTop) },
             ])
             if windows.count >= 3 {
                 children.append(
                     .action(
-                        "Quarters",
+                        String(localized: "Quarters"),
                         image: contextMenuSymbol("rectangle.split.2x2")
                     ) { _ = workspace.tile(windows: windows, layout: .quarters) }
                 )
@@ -1782,7 +1787,7 @@ struct TileView: View {
 
         var result = actions
         if let optionsIndex = result.firstIndex(where: {
-            $0.kind == .submenu && $0.title == "Options"
+            $0.kind == .submenu && $0.title == String(localized: "Options")
         }) {
             var children = result[optionsIndex].children
             if !children.isEmpty, children.last?.kind != .divider {
@@ -1837,7 +1842,7 @@ struct TileView: View {
                 workspace.hide(bundleIdentifier: app.bundleIdentifier)
             })
             actions.append(.action(
-                useForceQuit ? "Force Quit" : "Quit",
+                useForceQuit ? String(localized: "Force Quit") : String(localized: "Quit"),
                 isDestructive: useForceQuit
             ) {
                 workspace.quit(bundleIdentifier: app.bundleIdentifier, force: useForceQuit)
@@ -2091,7 +2096,7 @@ struct TileView: View {
             ])
 
             if let playbackState = mediaPlayback.state(for: widget.ownerBundleIdentifier), playbackState.supportsFavorite {
-                actions.append(.action(playbackState.isFavorite ? "Unfavorite" : "Favorite") {
+                actions.append(.action(playbackState.isFavorite ? String(localized: "Unfavorite") : String(localized: "Favorite")) {
                     Task {
                         await mediaPlayback.setFavorite(!playbackState.isFavorite, for: widget.ownerBundleIdentifier)
                     }
@@ -2108,7 +2113,7 @@ struct TileView: View {
                 actions.append(settingsAction)
             }
             actions.append(.divider)
-            actions.append(widgetRemovalAction(for: widget, nonDockyTitle: "Remove Stack"))
+            actions.append(widgetRemovalAction(for: widget, nonDockyTitle: String(localized: "Remove Stack")))
             return actions
         case .weather:
             var actions: [ContextAction] = [
@@ -2247,7 +2252,7 @@ struct TileView: View {
         }
     }
 
-    private func widgetRemovalAction(for widget: WidgetTile, nonDockyTitle: String = "Remove Widget") -> ContextAction {
+    private func widgetRemovalAction(for widget: WidgetTile, nonDockyTitle: String = String(localized: "Remove Widget")) -> ContextAction {
         if isDockyPinnedTile || isDockyTrailingTile {
             return .action(String(localized: "Remove from Dock")) {
                 removeDockyTile()
@@ -2371,13 +2376,13 @@ struct TileView: View {
     private func spanTitle(for span: TileSpan) -> String {
         switch span {
         case .one:
-            "1 Tile"
+            String(localized: "1 Tile")
         case .two:
-            "2 Tiles"
+            String(localized: "2 Tiles")
         case .three:
-            "3 Tiles"
+            String(localized: "3 Tiles")
         case .four:
-            "4 Tiles"
+            String(localized: "4 Tiles")
         }
     }
 
@@ -2622,7 +2627,7 @@ private struct FolderListMenuPresenter: NSViewRepresentable {
             case .loaded(let itemURLs):
                 let sortedItemURLs = FolderAccessService.shared.sortedItems(in: itemURLs, sortMode: tile.sortMode)
                 if sortedItemURLs.isEmpty {
-                    let emptyItem = NSMenuItem(title: "No visible items", action: nil, keyEquivalent: "")
+                    let emptyItem = NSMenuItem(title: String(localized: "No visible items"), action: nil, keyEquivalent: "")
                     emptyItem.isEnabled = false
                     menu.addItem(emptyItem)
                 } else if sortedItemURLs.count > inlineItemLimit {
@@ -2630,7 +2635,7 @@ private struct FolderListMenuPresenter: NSViewRepresentable {
                         menu.addItem(menuItem(for: itemURL))
                     }
                     let overflowCount = sortedItemURLs.count - inlineItemLimit
-                    let showMoreItem = NSMenuItem(title: "Show More (\(overflowCount))", action: nil, keyEquivalent: "")
+                    let showMoreItem = NSMenuItem(title: String(localized: "Show More (\(overflowCount))"), action: nil, keyEquivalent: "")
                     let overflowMenu = NSMenu(title: showMoreItem.title)
                     for itemURL in sortedItemURLs.dropFirst(inlineItemLimit) {
                         overflowMenu.addItem(menuItem(for: itemURL))
@@ -2643,7 +2648,7 @@ private struct FolderListMenuPresenter: NSViewRepresentable {
                     }
                 }
             case .unreadable:
-                let unreadableItem = NSMenuItem(title: "Can't read folder contents", action: nil, keyEquivalent: "")
+                let unreadableItem = NSMenuItem(title: String(localized: "Can't read folder contents"), action: nil, keyEquivalent: "")
                 unreadableItem.isEnabled = false
                 menu.addItem(unreadableItem)
             }
@@ -2652,7 +2657,7 @@ private struct FolderListMenuPresenter: NSViewRepresentable {
                 menu.addItem(.separator())
             }
 
-            let openInFinderItem = NSMenuItem(title: "Open in Finder", action: #selector(openInFinder(_:)), keyEquivalent: "")
+            let openInFinderItem = NSMenuItem(title: String(localized: "Open in Finder"), action: #selector(openInFinder(_:)), keyEquivalent: "")
             openInFinderItem.target = self
             openInFinderItem.representedObject = folderURL
             menu.addItem(openInFinderItem)
@@ -3075,7 +3080,7 @@ func fileContextActions(for url: URL) -> [ContextAction] {
         },
         .divider,
         .action(
-            "Move to Trash",
+            String(localized: "Move to Trash"),
             image: contextMenuSymbol("trash"),
             isDestructive: true
         ) {
@@ -3167,7 +3172,7 @@ func appWindowMenuTitle(for window: AppWindow) -> String {
         return window.windowTitle
     }
 
-    return "\(window.windowTitle) (Minimized)"
+    return String(localized: "\(window.windowTitle) (Minimized)")
 }
 
 private func openWithApplicationActions(for url: URL) -> [ContextAction] {

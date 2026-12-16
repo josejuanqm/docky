@@ -769,7 +769,7 @@ private struct DockEditorBrowserView: View {
                 Text(section.item.title)
                     .font(.title3.weight(.semibold))
 
-                Text(section.variants.count == 1 ? "1 variant" : "\(section.variants.count) variants")
+                Text(section.variants.count == 1 ? String(localized: "1 variant") : String(localized: "\(section.variants.count) variants"))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }

@@ -270,10 +270,10 @@ private struct WeatherWidgetContentView: View {
         var parts: [String] = [snapshot.conditionDescription]
 
         if let high = snapshot.highTemperature {
-            parts.append("H: \(Int(high.rounded()))°")
+            parts.append(String(localized: "H: \(Int(high.rounded()))°"))
         }
         if let low = snapshot.lowTemperature {
-            parts.append("L: \(Int(low.rounded()))°")
+            parts.append(String(localized: "L: \(Int(low.rounded()))°"))
         }
 
         return parts.joined(separator: " • ")
@@ -520,9 +520,9 @@ private struct WeatherWidgetContentView: View {
     private var placeholderTitle: String {
         switch authorizationStatus {
         case .denied, .restricted:
-            "Enable Location"
+            String(localized: "Enable Location")
         default:
-            isLoading ? "Loading Weather" : "Weather"
+            isLoading ? String(localized: "Loading Weather") : String(localized: "Weather")
         }
     }
 

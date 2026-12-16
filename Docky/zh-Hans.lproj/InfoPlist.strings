@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Docky Theme</key>
+	<string>Docky 主题</string>
+	<key>Docky Widget Bundle</key>
+	<string>Docky 小组件安装包</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Docky 需要自动化权限，以控制访达、系统事件和受支持的应用，执行文件、菜单与窗口操作。</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Docky 使用日历权限，在日历小组件中显示即将开始的日程。</string>
+	<key>NSCalendarsUsageDescription</key>
+	<string>Docky 使用日历权限，在日历小组件中显示即将开始的日程。</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Docky 使用你的位置，在天气小组件中显示本地天气。</string>
+	<key>NSRemindersFullAccessUsageDescription</key>
+	<string>Docky 使用提醒事项权限，在小组件中显示未完成任务。</string>
+	<key>NSRemindersUsageDescription</key>
+	<string>Docky 使用提醒事项权限，在小组件中显示未完成任务。</string>
+</dict>
+</plist>

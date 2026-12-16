@@ -128,10 +128,10 @@ final class WeatherService: NSObject, ObservableObject {
             snapshot = nil
         case .denied, .restricted:
             snapshot = nil
-            lastErrorDescription = "Location access is needed for local weather."
+            lastErrorDescription = String(localized: "Location access is needed for local weather.")
         @unknown default:
             snapshot = nil
-            lastErrorDescription = "Weather is unavailable right now."
+            lastErrorDescription = String(localized: "Weather is unavailable right now.")
         }
     }
 
@@ -176,7 +176,7 @@ final class WeatherService: NSObject, ObservableObject {
                 return
             } catch {
                 self.snapshot = nil
-                self.lastErrorDescription = "Couldn’t load weather."
+                self.lastErrorDescription = String(localized: "Couldn’t load weather.")
             }
 
             self.isLoading = false
@@ -383,14 +383,14 @@ extension WeatherService: CLLocationManagerDelegate {
             isAwaitingLocation = false
             isLoading = false
             snapshot = nil
-            lastErrorDescription = "Location access is needed for local weather."
+            lastErrorDescription = String(localized: "Location access is needed for local weather.")
         case .notDetermined:
             break
         @unknown default:
             isAwaitingLocation = false
             isLoading = false
             snapshot = nil
-            lastErrorDescription = "Weather is unavailable right now."
+            lastErrorDescription = String(localized: "Weather is unavailable right now.")
         }
     }
 
@@ -398,7 +398,7 @@ extension WeatherService: CLLocationManagerDelegate {
         guard let location = locations.last else {
             isAwaitingLocation = false
             isLoading = false
-            lastErrorDescription = "Couldn’t determine your location."
+            lastErrorDescription = String(localized: "Couldn’t determine your location.")
             return
         }
 
@@ -412,11 +412,11 @@ extension WeatherService: CLLocationManagerDelegate {
 
         if let clError = error as? CLError, clError.code == .denied {
             snapshot = nil
-            lastErrorDescription = "Location access is needed for local weather."
+            lastErrorDescription = String(localized: "Location access is needed for local weather.")
             return
         }
 
-        lastErrorDescription = "Couldn’t determine your location."
+        lastErrorDescription = String(localized: "Couldn’t determine your location.")
     }
 
     private static func isAuthorizedStatus(_ status: CLAuthorizationStatus) -> Bool {
@@ -479,11 +479,11 @@ struct WeatherSnapshot: Equatable {
 
         return switch (high, low) {
         case let (high?, low?):
-            "H:\(high)° L:\(low)°"
+            String(localized: "H:\(high)° L:\(low)°")
         case let (high?, nil):
-            "High \(high)°"
+            String(localized: "High \(high)°")
         case let (nil, low?):
-            "Low \(low)°"
+            String(localized: "Low \(low)°")
         case (nil, nil):
             ""
         }
@@ -600,25 +600,25 @@ private enum WeatherCondition {
     static func description(for code: Int) -> String {
         switch code {
         case 0:
-            "Clear"
+            String(localized: "Clear weather")
         case 1:
-            "Mostly Clear"
+            String(localized: "Mostly Clear")
         case 2:
-            "Partly Cloudy"
+            String(localized: "Partly Cloudy")
         case 3:
-            "Overcast"
+            String(localized: "Overcast")
         case 45, 48:
-            "Fog"
+            String(localized: "Fog")
         case 51, 53, 55, 56, 57:
-            "Drizzle"
+            String(localized: "Drizzle")
         case 61, 63, 65, 66, 67, 80, 81, 82:
-            "Rain"
+            String(localized: "Rain")
         case 71, 73, 75, 77, 85, 86:
-            "Snow"
+            String(localized: "Snow")
         case 95, 96, 99:
-            "Thunderstorm"
+            String(localized: "Thunderstorm")
         default:
-            "Weather"
+            String(localized: "Weather")
         }
     }
 
