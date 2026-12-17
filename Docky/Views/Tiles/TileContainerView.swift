@@ -968,22 +968,13 @@ struct TileContainerView: View {
     }
 
     /// Tiles that participate in magnification. Dividers keep their
-    /// natural extent. Widgets/smart stacks (and apps showing a widget)
-    /// only magnify when they're 1×1 — wider spans would have to scale
-    /// non-uniformly to grow, which warps their content.
+    /// natural extent. Wider widgets (2x–4x) magnify too: `MagnifiedTileSlot`
+    /// zooms their resting layout uniformly, so the content isn't warped.
     private func shouldMagnify(_ tile: Tile) -> Bool {
         switch tile.content {
-        case .app(let app):
-            if let widget = app.displayedWidget {
-                return effectiveWidgetSpan(widget.span) == .one
-            }
+        case .app, .folder, .trash, .appFolder, .minimizedWindow, .launchpad, .startMenu, .spacer, .flexibleSpacer,
+             .widget, .smartStack:
             return true
-        case .folder, .trash, .appFolder, .minimizedWindow, .launchpad, .startMenu, .spacer, .flexibleSpacer:
-            return true
-        case .widget(let widget):
-            return effectiveWidgetSpan(widget.span) == .one
-        case .smartStack(let stack):
-            return effectiveWidgetSpan(stack.span) == .one
         case .divider:
             return false
         }
@@ -2202,6 +2193,55 @@ private struct MagnifiedTileSlot: View {
     var body: some View {
         let iconSize = magnification.iconSize ?? sizing.restIconSize
         let size = sizing.frame(for: tile, iconSize: iconSize)
+        if let zoom = wideTileZoom(iconSize: iconSize, magnifiedSize: size) {
+            // A wide widget keeps its resting layout and is zoomed as a
+            // whole, like an app icon, instead of re-flowing its content.
+            // Wide tiles always take this branch (scale 1 at rest) so the
+            // view keeps its identity, and its hover state, as it grows.
+            TileView(
+                tile: tile,
+                isDocumentDropTarget: isDocumentDropTarget,
+                isAppFolderDropTarget: isAppFolderDropTarget,
+                isTrashDropTarget: isTrashDropTarget,
+                renderedTileSize: sizing.restIconSize
+            )
+                .frame(width: zoom.restSize.width, height: zoom.restSize.height)
+                .scaleEffect(zoom.scale, anchor: zoom.anchor)
+                .frame(width: size.width, height: size.height, alignment: zoom.alignment)
+        } else {
+            standardBody(iconSize: iconSize, size: size)
+        }
+    }
+
+    private struct WideTileZoom {
+        let restSize: CGSize
+        let scale: CGFloat
+        let anchor: UnitPoint
+        let alignment: Alignment
+    }
+
+    /// Non-nil for a tile wider than one icon along the dock axis.
+    private func wideTileZoom(iconSize: CGFloat, magnifiedSize: CGSize) -> WideTileZoom? {
+        guard tile.content != .flexibleSpacer else { return nil }
+        let restSize = sizing.frame(for: tile, iconSize: sizing.restIconSize)
+        let isVertical = sizing.position.isVertical
+        let restAxisExtent = isVertical ? restSize.height : restSize.width
+        guard restAxisExtent > sizing.restIconSize + 0.5,
+              restSize.width > 0, restSize.height > 0
+        else { return nil }
+        let scale = min(magnifiedSize.width / restSize.width, magnifiedSize.height / restSize.height)
+        // Grow away from the screen edge the dock sits on, like the icons.
+        let (anchor, alignment): (UnitPoint, Alignment) = switch sizing.position {
+        case .bottom: (.bottom, .bottom)
+        case .top: (.top, .top)
+        case .left: (.leading, .leading)
+        case .right: (.trailing, .trailing)
+        }
+        return WideTileZoom(restSize: restSize, scale: max(1, scale), anchor: anchor, alignment: alignment)
+    }
+
+    @ViewBuilder
+    private func standardBody(iconSize: CGFloat, size: CGSize) -> some View {
         // A flexible spacer's main-axis size is unbounded so the surrounding
         // HStack/VStack distributes leftover chrome space to it. Its natural
         // (`size`) extent acts as the minimum so the spacer is still visible
