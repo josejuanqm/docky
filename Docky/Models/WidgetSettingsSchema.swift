@@ -44,9 +44,9 @@ extension WidgetKind {
     /// External widgets have settings iff their bundle shipped a non-empty manifest.
     nonisolated var hasConfigurableSettings: Bool {
         switch self {
-        case .weather, .calendar, .nowPlaying:
+        case .weather, .calendar, .nowPlaying, .batteries:
             true
-        case .calendarDate, .reminders, .batteries, .systemStatus, .search, .photoFrame:
+        case .calendarDate, .reminders, .systemStatus, .search, .photoFrame:
             false
         case .external(let identifier):
             !(ExternalWidgetRegistry.shared.metadata(for: identifier)?.settingsSchema.isEmpty ?? true)
