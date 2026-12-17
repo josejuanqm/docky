@@ -968,22 +968,15 @@ struct TileContainerView: View {
     }
 
     /// Tiles that participate in magnification. Dividers keep their
-    /// natural extent. Widgets/smart stacks (and apps showing a widget)
-    /// only magnify when they're 1×1 — wider spans would have to scale
-    /// non-uniformly to grow, which warps their content.
+    /// natural extent. Wider widgets (2x–4x) magnify too: their frame grows
+    /// on both axes by the same factor as an icon's, and the widgets size
+    /// their content from the frame, so they are redrawn sharp at the
+    /// larger size rather than stretched or bitmap-scaled.
     private func shouldMagnify(_ tile: Tile) -> Bool {
         switch tile.content {
-        case .app(let app):
-            if let widget = app.displayedWidget {
-                return effectiveWidgetSpan(widget.span) == .one
-            }
+        case .app, .folder, .trash, .appFolder, .minimizedWindow, .launchpad, .startMenu, .spacer, .flexibleSpacer,
+             .widget, .smartStack:
             return true
-        case .folder, .trash, .appFolder, .minimizedWindow, .launchpad, .startMenu, .spacer, .flexibleSpacer:
-            return true
-        case .widget(let widget):
-            return effectiveWidgetSpan(widget.span) == .one
-        case .smartStack(let stack):
-            return effectiveWidgetSpan(stack.span) == .one
         case .divider:
             return false
         }
@@ -2202,6 +2195,11 @@ private struct MagnifiedTileSlot: View {
     var body: some View {
         let iconSize = magnification.iconSize ?? sizing.restIconSize
         let size = sizing.frame(for: tile, iconSize: iconSize)
+        standardBody(iconSize: iconSize, size: size)
+    }
+
+    @ViewBuilder
+    private func standardBody(iconSize: CGFloat, size: CGSize) -> some View {
         // A flexible spacer's main-axis size is unbounded so the surrounding
         // HStack/VStack distributes leftover chrome space to it. Its natural
         // (`size`) extent acts as the minimum so the spacer is still visible

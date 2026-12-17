@@ -218,14 +218,19 @@ struct DockMagnificationModel {
 
     /// Magnified along-axis extent for a tile whose rest center is at
     /// `restAxisCenter`. Falls back to `restSize` when magnification is off.
-    func magnifiedExtent(restSize: CGFloat, restAxisCenter: CGFloat) -> CGFloat {
+    ///
+    /// `plateauHalfWidth` widens the peak: a tile wider than one icon (a
+    /// 2x–4x widget) stays at full size while the cursor is anywhere over
+    /// it, and falls off from its nearest edge rather than its center, so
+    /// it doesn't pulse as the cursor crosses it.
+    func magnifiedExtent(restSize: CGFloat, restAxisCenter: CGFloat, plateauHalfWidth: CGFloat = 0) -> CGFloat {
         guard strength > 0,
               maxSize > restSize,
               let cursor = cursorAxisLocation,
               influenceRadius > 0 else {
             return restSize
         }
-        let distance = abs(cursor - restAxisCenter)
+        let distance = max(0, abs(cursor - restAxisCenter) - max(0, plateauHalfWidth))
         let t = min(1, distance / influenceRadius)
         let falloff = 0.5 * (1 + cos(.pi * t)) * strength
         return restSize + (maxSize - restSize) * falloff
@@ -280,7 +285,8 @@ struct DockMagnificationLayout {
                 iconSizes[item.id] = item.magnifies
                     ? model.magnifiedExtent(
                         restSize: restIconSize,
-                        restAxisCenter: runningOffset + item.restExtent / 2
+                        restAxisCenter: runningOffset + item.restExtent / 2,
+                        plateauHalfWidth: (item.restExtent - restIconSize) / 2
                     )
                     : restIconSize
             }
