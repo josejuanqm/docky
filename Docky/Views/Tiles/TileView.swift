@@ -2036,6 +2036,11 @@ struct TileView: View {
                 actions.append(spanMenuAction)
             }
 
+            if let settingsAction = widgetSettingsAction(for: widget) {
+                actions.append(.divider)
+                actions.append(settingsAction)
+            }
+
             actions.append(.divider)
             actions.append(.action(String(localized: "Open Battery Settings")) {
                 BatteriesService.shared.openInBatterySettings()
