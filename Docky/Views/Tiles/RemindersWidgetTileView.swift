@@ -214,7 +214,7 @@ struct RemindersWidgetTileView: View {
     private var backgroundTintColor: NSColor {
         let tint = reminders.snapshot?.primaryItem.map { accentColor(for: $0, now: Date()) } ?? .systemYellow
 
-        return NSColor.windowBackgroundColor.blended(withFraction: 0.18, of: tint) ?? .windowBackgroundColor
+        return .dynamicBlend(.windowBackgroundColor, fraction: 0.18, of: tint)
     }
 
     private var emptyTitle: String {
