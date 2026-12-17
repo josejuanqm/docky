@@ -968,8 +968,10 @@ struct TileContainerView: View {
     }
 
     /// Tiles that participate in magnification. Dividers keep their
-    /// natural extent. Wider widgets (2x–4x) magnify too: `MagnifiedTileSlot`
-    /// zooms their resting layout uniformly, so the content isn't warped.
+    /// natural extent. Wider widgets (2x–4x) magnify too: their frame grows
+    /// on both axes by the same factor as an icon's, and the widgets size
+    /// their content from the frame, so they are redrawn sharp at the
+    /// larger size rather than stretched or bitmap-scaled.
     private func shouldMagnify(_ tile: Tile) -> Bool {
         switch tile.content {
         case .app, .folder, .trash, .appFolder, .minimizedWindow, .launchpad, .startMenu, .spacer, .flexibleSpacer,
@@ -2193,51 +2195,7 @@ private struct MagnifiedTileSlot: View {
     var body: some View {
         let iconSize = magnification.iconSize ?? sizing.restIconSize
         let size = sizing.frame(for: tile, iconSize: iconSize)
-        if let zoom = wideTileZoom(iconSize: iconSize, magnifiedSize: size) {
-            // A wide widget keeps its resting layout and is zoomed as a
-            // whole, like an app icon, instead of re-flowing its content.
-            // Wide tiles always take this branch (scale 1 at rest) so the
-            // view keeps its identity, and its hover state, as it grows.
-            TileView(
-                tile: tile,
-                isDocumentDropTarget: isDocumentDropTarget,
-                isAppFolderDropTarget: isAppFolderDropTarget,
-                isTrashDropTarget: isTrashDropTarget,
-                renderedTileSize: sizing.restIconSize
-            )
-                .frame(width: zoom.restSize.width, height: zoom.restSize.height)
-                .scaleEffect(zoom.scale, anchor: zoom.anchor)
-                .frame(width: size.width, height: size.height, alignment: zoom.alignment)
-        } else {
-            standardBody(iconSize: iconSize, size: size)
-        }
-    }
-
-    private struct WideTileZoom {
-        let restSize: CGSize
-        let scale: CGFloat
-        let anchor: UnitPoint
-        let alignment: Alignment
-    }
-
-    /// Non-nil for a tile wider than one icon along the dock axis.
-    private func wideTileZoom(iconSize: CGFloat, magnifiedSize: CGSize) -> WideTileZoom? {
-        guard tile.content != .flexibleSpacer else { return nil }
-        let restSize = sizing.frame(for: tile, iconSize: sizing.restIconSize)
-        let isVertical = sizing.position.isVertical
-        let restAxisExtent = isVertical ? restSize.height : restSize.width
-        guard restAxisExtent > sizing.restIconSize + 0.5,
-              restSize.width > 0, restSize.height > 0
-        else { return nil }
-        let scale = min(magnifiedSize.width / restSize.width, magnifiedSize.height / restSize.height)
-        // Grow away from the screen edge the dock sits on, like the icons.
-        let (anchor, alignment): (UnitPoint, Alignment) = switch sizing.position {
-        case .bottom: (.bottom, .bottom)
-        case .top: (.top, .top)
-        case .left: (.leading, .leading)
-        case .right: (.trailing, .trailing)
-        }
-        return WideTileZoom(restSize: restSize, scale: max(1, scale), anchor: anchor, alignment: alignment)
+        standardBody(iconSize: iconSize, size: size)
     }
 
     @ViewBuilder
