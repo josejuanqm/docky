@@ -3568,7 +3568,7 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
     }
 
     static var defaultWindowTintColor: NSColor {
-        NSColor.windowBackgroundColor.blended(withFraction: 0.18, of: .black) ?? .windowBackgroundColor
+        .dynamicBlend(.windowBackgroundColor, fraction: 0.18, of: .black)
     }
 
     private enum Keys {

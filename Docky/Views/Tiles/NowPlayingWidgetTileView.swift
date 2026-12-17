@@ -9,6 +9,7 @@ import SwiftUI
 
 struct NowPlayingWidgetTileView: View {
     @Environment(\.widgetTextScale) private var textScale
+    @Environment(\.colorScheme) private var colorScheme
 
     let tile: WidgetTile
     let cornerRadius: CGFloat
@@ -514,7 +515,7 @@ struct NowPlayingWidgetTileView: View {
 
     private var prominentTintColor: NSColor {
         guard playbackState?.isPresentable == true else {
-            return (NSColor.windowBackgroundColor.blended(withFraction: 0.18, of: .black) ?? .windowBackgroundColor)
+            return .blending(.windowBackgroundColor, fraction: 0.18, of: .black, in: colorScheme.nsAppearance)
         }
         
         if let averageColor = playbackState?.artwork?.averageColor {
@@ -522,7 +523,7 @@ struct NowPlayingWidgetTileView: View {
             return extractedColor.usingColorSpace(.deviceRGB) ?? extractedColor
         }
 
-        return (NSColor.windowBackgroundColor.blended(withFraction: 0.18, of: .black) ?? .windowBackgroundColor)
+        return .blending(.windowBackgroundColor, fraction: 0.18, of: .black, in: colorScheme.nsAppearance)
     }
 
     private var usesDarkForeground: Bool {
