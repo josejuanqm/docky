@@ -251,7 +251,7 @@ final class MainWindow: NSPanel {
     private let minimumWidth: CGFloat = 120
     private var cancellables: Set<AnyCancellable> = []
     private var hideWorkItem: DispatchWorkItem?
-    private var fullscreenRecheckWorkItem: DispatchWorkItem?
+    private var fullscreenRecheckWorkItems: [DispatchWorkItem] = []
     private var fullscreenRevealWorkItem: DispatchWorkItem?
     private var globalPointerMonitor: Any?
     private var localPointerMonitor: Any?
@@ -404,7 +404,7 @@ final class MainWindow: NSPanel {
     }
 
     deinit {
-        fullscreenRecheckWorkItem?.cancel()
+        fullscreenRecheckWorkItems.forEach { $0.cancel() }
         fullscreenRevealWorkItem?.cancel()
         if let globalPointerMonitor {
             NSEvent.removeMonitor(globalPointerMonitor)
@@ -519,6 +519,9 @@ final class MainWindow: NSPanel {
             .sink { [weak self] _ in
                 self?.applyCurrentFrame(animated: false)
                 self?.updateFullscreenStateAndApply(animated: false)
+                // Display changes (lid, monitor plugged, resolution) settle
+                // over several hundred ms; sample again once they have.
+                self?.scheduleFullscreenRecheck()
             }
             .store(in: &cancellables)
 
@@ -667,6 +670,7 @@ final class MainWindow: NSPanel {
         DispatchQueue.main.async { [weak self] in
             self?.applyCurrentFrame(animated: false)
             self?.updateFullscreenStateAndApply(animated: true)
+            self?.scheduleFullscreenRecheck()
         }
     }
 
@@ -1173,14 +1177,19 @@ final class MainWindow: NSPanel {
     }
 
     private func scheduleFullscreenRecheck() {
-        fullscreenRecheckWorkItem?.cancel()
-        let workItem = DispatchWorkItem { [weak self] in
-            self?.updateFullscreenStateAndApply(animated: true)
+        fullscreenRecheckWorkItems.forEach { $0.cancel() }
+        // While a Space switch animates, the on-screen window list holds the
+        // windows of both Spaces, so one sample can land on a mixed state and
+        // nothing else re-evaluates until the next switch. Sample a few times
+        // across the animation (fullscreen exit runs up to ~750 ms, a slow
+        // trackpad swipe longer).
+        fullscreenRecheckWorkItems = [0.3, 0.85, 1.6].map { delay in
+            let workItem = DispatchWorkItem { [weak self] in
+                self?.updateFullscreenStateAndApply(animated: true)
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: workItem)
+            return workItem
         }
-        fullscreenRecheckWorkItem = workItem
-        // Long enough to cover the macOS fullscreen exit animation, which can
-        // run up to ~750 ms with reduce-motion off.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.85, execute: workItem)
     }
 
     private struct ContentOverlapObservation {
@@ -1203,6 +1212,10 @@ final class MainWindow: NSPanel {
         let ownPID = ProcessInfo.processInfo.processIdentifier
         let frame = screen.frame
         let visibleFrame = screen.visibleFrame
+        let fullscreenFrames = Self.fullscreenFrames(of: screen)
+        // The Space type is authoritative and, unlike the window list, is
+        // already up to date when the switch notification fires.
+        let spaceIsFullscreen = Self.activeSpaceIsFullscreen(on: screen)
         let dockSide = preferences.windowPosition.resolved(systemOrientation: dockSettings.orientation)
         var fullscreenCandidate = false
         var foundMaximized = false
@@ -1236,7 +1249,7 @@ final class MainWindow: NSPanel {
             // well as a half tile that spans the full axis touching Docky
             // (e.g. tiled right with Docky on the right, or tiled top with
             // Docky on either side), which a strict visibleFrame match misses.
-            if Self.rect(nsBounds, matches: frame) {
+            if fullscreenFrames.contains(where: { Self.rect(nsBounds, matches: $0, tolerance: 2) }) {
                 fullscreenCandidate = true
                 if let ownerPID { fullscreenCandidatePIDs.insert(ownerPID) }
             } else if Self.fillsFullAxisBehindDock(nsBounds, visibleFrame: visibleFrame, dockSide: dockSide) {
@@ -1244,19 +1257,20 @@ final class MainWindow: NSPanel {
             }
         }
 
-        let foundFullscreen = fullscreenCandidate
-            && registryReportsFullscreenWindow(
-                candidatePIDs: fullscreenCandidatePIDs,
-                matching: frame,
-                primaryScreenHeight: primaryScreenHeight
-            )
+        let foundFullscreen = spaceIsFullscreen
+            || (fullscreenCandidate
+                && registryReportsFullscreenWindow(
+                    candidatePIDs: fullscreenCandidatePIDs,
+                    matching: fullscreenFrames,
+                    primaryScreenHeight: primaryScreenHeight
+                ))
 
         return ContentOverlapObservation(isFullscreen: foundFullscreen, isMaximized: foundMaximized)
     }
 
     private func registryReportsFullscreenWindow(
         candidatePIDs: Set<pid_t>,
-        matching frame: CGRect,
+        matching frames: [CGRect],
         primaryScreenHeight: CGFloat
     ) -> Bool {
         func fills(_ window: AppWindow) -> Bool {
@@ -1267,7 +1281,7 @@ final class MainWindow: NSPanel {
                 width: axFrame.width,
                 height: axFrame.height
             )
-            return Self.rect(nsFrame, matches: frame, tolerance: 2)
+            return frames.contains { Self.rect(nsFrame, matches: $0, tolerance: 2) }
         }
 
         for pid in candidatePIDs {
@@ -1277,6 +1291,52 @@ final class MainWindow: NSPanel {
         }
 
         return WindowRegistry.shared.windows.contains(where: fills)
+    }
+
+    /// Frames a native fullscreen window can take on `screen`. On a notched
+    /// display, apps that don't draw behind the camera housing get the area
+    /// below the menu bar band (e.g. 1512×949 on a 1512×982 screen), which
+    /// never matched `screen.frame` (issue #138).
+    private static func fullscreenFrames(of screen: NSScreen) -> [CGRect] {
+        let frame = screen.frame
+        let topBand = max(screen.safeAreaInsets.top, frame.maxY - screen.visibleFrame.maxY)
+        guard screen.safeAreaInsets.top > 0, topBand > 0 else { return [frame] }
+        let belowNotch = CGRect(x: frame.minX, y: frame.minY, width: frame.width, height: frame.height - topBand)
+        let belowSafeArea = CGRect(
+            x: frame.minX,
+            y: frame.minY,
+            width: frame.width,
+            height: frame.height - screen.safeAreaInsets.top
+        )
+        return [frame, belowNotch, belowSafeArea]
+    }
+
+    /// Whether the Space currently shown on `screen` is a native fullscreen
+    /// Space (SkyLight space type 4), including fullscreen split view.
+    private static func activeSpaceIsFullscreen(on screen: NSScreen) -> Bool {
+        guard let displays = CGSCopyManagedDisplaySpaces(CGSMainConnectionID())?
+            .takeRetainedValue() as? [[String: Any]],
+            !displays.isEmpty
+        else { return false }
+
+        var displayUUID: String?
+        if let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
+           let uuid = CGDisplayCreateUUIDFromDisplayID(number.uint32Value)?.takeRetainedValue() {
+            displayUUID = CFUUIDCreateString(nil, uuid) as String?
+        }
+
+        let display = displays.first { entry in
+            guard let identifier = entry["Display Identifier"] as? String, let displayUUID else { return false }
+            return identifier.caseInsensitiveCompare(displayUUID) == .orderedSame
+        }
+            // "Displays have separate Spaces" off: a single "Main" entry
+            // covers every display.
+            ?? (displays.count == 1 ? displays[0] : nil)
+
+        guard let current = display?["Current Space"] as? [String: Any],
+              let type = (current["type"] as? NSNumber)?.intValue
+        else { return false }
+        return type == 4
     }
 
     private static func rect(_ a: CGRect, matches b: CGRect, tolerance: CGFloat = 1) -> Bool {
