@@ -459,6 +459,19 @@ final class MediaPlaybackService: ObservableObject {
         refresh()
     }
 
+    /// App to open for a widget following `bundleIdentifier`: the app
+    /// itself, or for the generic widget the app playing now, else the one
+    /// that played most recently.
+    func playerBundleIdentifier(for bundleIdentifier: String) -> String? {
+        if let resolved = resolvedBundleIdentifier(for: bundleIdentifier) {
+            return resolved
+        }
+        return statesByBundleIdentifier.values
+            .filter { $0.bundleIdentifier != Self.genericNowPlayingOwnerBundleIdentifier }
+            .max { $0.lastUpdated < $1.lastUpdated }?
+            .bundleIdentifier
+    }
+
     func resolvedBundleIdentifier(for bundleIdentifier: String) -> String? {
         if bundleIdentifier == Self.genericNowPlayingOwnerBundleIdentifier {
             return currentState?.bundleIdentifier

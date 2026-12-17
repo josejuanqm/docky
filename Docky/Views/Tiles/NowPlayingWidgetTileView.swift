@@ -81,7 +81,8 @@ struct NowPlayingWidgetTileView: View {
         artworkView(size: nil, artworkCornerRadius: layout.artworkCornerRadius)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .overlay {
-                if isHovering {
+                if isHovering,
+                   NowPlayingWidgetSettings.clickAction(for: tile.settings) == .playPause {
                     ZStack {
                         Color.black.opacity(0.18)
 
